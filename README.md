@@ -6,7 +6,7 @@ Who will use it: A searcher who wants to buy a small business and is drafting a 
 
 What they type: One sentence describing the business they want: its industry, location and desired SBA loan amount, for example "HVAC or plumbing services in Massachusetts, a deal around $3M".
 
-What they see: a sentence describing the business they want, and what comes back: number of loans, typical loan size, most active lenders,recorded loan statuses, with any charge-off share clearly defined by approval year, plus one chart.
+What they see: a sentence describing the business they want, and what comes back: number of loans, typical loan size, most active lenders, recorded loan statuses, with any charge-off share clearly defined by approval year, plus one chart.
 
 The real data: The SBA 7(a) FOIA file covering FY2020 to the present, published at https://data.sba.gov/dataset/7a-504-foia. My Python script will download and clean the data, keep the columns needed, and load it into a DuckDB database file at db/database.duckdb. I will use the accompanying data dictionary to confirm field definitions and record the downloaded snapshot date.
 
@@ -15,6 +15,9 @@ The tables and how they connect: I will design a loans table and an industries l
 The AI step: Through OpenRouter, the model will turn the user’s sentence into proposed industry codes, a state, and a loan amount range. I will select and document the model during implementation. The user can review and adjust the filters before the app passes them into a parameterized SQL query. This helps users search without knowing NAICS codes. The OpenRouter API key will be stored in local environment settings and Render’s environment settings, never committed to GitHub.
 
 Going further: Compare two industries side by side using the same state and loan amount filters.
+
+How I will check it: I will check selected results against direct SQL queries, confirm that the industry join does not duplicate loan records, and test searches that return no results or contain unclear inputs. Pam will try the app, and I will record her feedback and the changes I make.
+How people will access it: A public marimo app deployed on Render, with setup instructions, data sources, limitations, and the live app link in the repository’s README.
 
 ## How to use it
 
