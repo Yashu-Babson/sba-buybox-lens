@@ -17,6 +17,7 @@ def _():
     from ai_filters import (
         OPENROUTER_MODEL,
         dollars_to_thousands,
+        openrouter_error_message,
         suggest_filters,
         thousands_to_dollars,
     )
@@ -30,6 +31,7 @@ def _():
         dollars_to_thousands,
         duckdb,
         mo,
+        openrouter_error_message,
         openrouter_api_key,
         requests,
         suggest_filters,
@@ -142,11 +144,8 @@ def _(ai_request_form, mo, openrouter_api_key, requests, state_options, suggest_
                     industry_codes,
                     state_options,
                 )
-            except requests.RequestException:
-                ai_error = (
-                    "The OpenRouter request failed. Check your API key, account limits, "
-                    "and connection, then try again."
-                )
+            except requests.RequestException as error:
+                ai_error = openrouter_error_message(error)
             except ValueError as error:
                 ai_error = str(error)
 

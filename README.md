@@ -30,7 +30,7 @@ How people will access it: A public marimo app deployed on Render, with setup in
 
 ## OpenRouter setup
 
-The AI filter suggestions use the `openai/gpt-4o-mini` model through OpenRouter. To use them locally, copy `.env.example` to a new `.env` file in the repository root and replace the placeholder with your key:
+The AI filter suggestions use the `deepseek/deepseek-v4.1-flash-1017` model through OpenRouter. To use them locally, copy `.env.example` to a new `.env` file in the repository root and replace the placeholder with your key:
 
 ```text
 OPENROUTER_API_KEY=your_real_key_here
@@ -38,7 +38,7 @@ OPENROUTER_API_KEY=your_real_key_here
 
 Enter the real key only in `.env`, which Git ignores; do not put it in `.env.example` or commit it. The app loads `.env` automatically. On Render, add `OPENROUTER_API_KEY` under the service's environment settings instead of uploading a `.env` file. Manual filters still work if the key is missing or OpenRouter is unavailable.
 
-Live OpenRouter testing is still pending; the AI request is covered by tests using a mocked response and requires a privately configured API key for a live test.
+The live OpenRouter filter test uses a Massachusetts plumbing/HVAC search for SBA loans from $2 million to $4 million. The model and account response are documented after verifying the configured model; automated request tests use mocked responses.
 
 ## Data sources
 

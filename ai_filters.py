@@ -7,7 +7,37 @@ from typing import Any
 import requests
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-OPENROUTER_MODEL = "openai/gpt-4o-mini"
+OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash-1017"
+
+
+def openrouter_error_message(error: requests.RequestException) -> str:
+    response = error.response
+    if response is None:
+        return (
+            f"No HTTP response from OpenRouter ({type(error).__name__}). "
+            "Check the connection and try again."
+        )
+
+    status_code = response.status_code
+    if status_code == 400:
+        detail = "The request was rejected; check the request format and model settings."
+    elif status_code == 401:
+        detail = "The API key was rejected; check OPENROUTER_API_KEY."
+    elif status_code == 402:
+        detail = "The account needs available credits or billing."
+    elif status_code == 403:
+        detail = "The account or workspace does not permit this request."
+    elif status_code == 404:
+        detail = (
+            "The selected model or provider is unavailable under the current "
+            "workspace guardrails. Check the allowed models and providers."
+        )
+    elif status_code == 429:
+        detail = "The account is rate-limited; wait briefly before trying again."
+    else:
+        detail = "Check the OpenRouter account settings and try again."
+
+    return f"OpenRouter returned HTTP {status_code}. {detail}"
 
 
 def dollars_to_thousands(amount: int | float | None) -> float | None:

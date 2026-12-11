@@ -6,6 +6,7 @@ import requests
 from ai_filters import (
     OPENROUTER_MODEL,
     dollars_to_thousands,
+    openrouter_error_message,
     suggest_filters,
     thousands_to_dollars,
 )
@@ -70,6 +71,22 @@ class SuggestFiltersTests(unittest.TestCase):
 
         with self.assertRaises(requests.Timeout):
             suggest_filters("target business", "test-key", [], ["MA"])
+
+    def test_http_404_explains_model_guardrail(self):
+        response = Mock(status_code=404)
+        error = requests.HTTPError(response=response)
+
+        message = openrouter_error_message(error)
+
+        self.assertIn("HTTP 404", message)
+        self.assertIn("workspace guardrails", message)
+        self.assertIn("allowed models and providers", message)
+
+    def test_request_failure_without_response_is_clear(self):
+        message = openrouter_error_message(requests.Timeout("timed out"))
+
+        self.assertIn("No HTTP response", message)
+        self.assertIn("Timeout", message)
 
     def test_amount_conversions_round_trip_dollars(self):
         self.assertEqual(dollars_to_thousands(2500000), 2500)
