@@ -4,9 +4,9 @@
 
 Who will use it: A searcher who wants to buy a small business and is drafting a buy box. They want to see how SBA lending differs across the industries they are considering. The person outside this course who will try it is Diego, an active searcher who is looking for a business to buy.
 
-What they type: One sentence describing the business they want: its industry, location and desired SBA loan amount, for example "HVAC or plumbing services in Massachusetts, a deal around $3M".
+What they type: One sentence describing their target industry, location, and desired SBA loan amount, for example “HVAC or plumbing services in Massachusetts, seeking an SBA loan around $3M.”
 
-What they see: a sentence describing the business they want, and what comes back: number of loans, typical loan size, most active lenders, recorded loan statuses, with any charge-off share clearly defined by approval year, plus one chart.
+What they see: The app's interpretation of their sentence, as filters they can adjust, and then the results: number of loans, typical loan size, most active lenders, recorded loan statuses, with any charge-off share clearly defined by approval year, plus one chart.
 
 The real data: The SBA 7(a) FOIA file covering FY2020 to the present, published at https://data.sba.gov/dataset/7a-504-foia. My Python script will download and clean the data, keep the columns needed, and load it into a DuckDB database file at db/database.duckdb. I will use the accompanying data dictionary to confirm field definitions and record the downloaded snapshot date.
 
@@ -16,7 +16,8 @@ The AI step: Through OpenRouter, the model will turn the user’s sentence into 
 
 Going further: Compare two industries side by side using the same state and loan amount filters.
 
-How I will check it: I will check selected results against direct SQL queries, confirm that the industry join does not duplicate loan records, and test searches that return no results or contain unclear inputs. Pam will try the app, and I will record her feedback and the changes I make.
+How I will check it: I will check selected results against direct SQL queries, confirm that the industry join does not duplicate loan records, and test searches that return no results or contain unclear inputs. Diego will try the app, and I will record his feedback and the changes I make.
+
 How people will access it: A public marimo app deployed on Render, with setup instructions, data sources, limitations, and the live app link in the repository’s README.
 
 ## How to use it
