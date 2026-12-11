@@ -40,6 +40,14 @@ Enter the real key only in `.env`, which Git ignores; do not put it in `.env.exa
 
 The live OpenRouter filter test uses a Massachusetts plumbing/HVAC search for SBA loans from $2 million to $4 million. The model and account response are documented after verifying the configured model; automated request tests use mocked responses.
 
+## Compare two industries
+
+Choose two different industries, then apply shared borrower-state and approved-loan amount filters. Leave the state selector empty to include all borrower states. Enter both loan amounts in thousands of dollars; for example, `2000` means `$2,000,000`.
+
+The comparison shows each industry's matching loan count, median approved loan amount, top lender, and recorded loan-status breakdown side by side, plus a chart comparing loan counts. All loans recorded in the source snapshot are included in the count, median, and top-lender calculations, regardless of status; cancelled, charged-off, committed, exempt, and paid-in-full loans are not filtered out. The status breakdown includes every status present in the matching loans, including missing statuses. It is not a paid-in-full-only comparison.
+
+The app stops and asks for different selections if the same industry is chosen twice. If one industry's filters match no loans, that side reports zero matches while the other side still displays its results.
+
 ## Data sources
 
 - SBA 7(a) FOIA data, FY2020-Present: https://data.sba.gov/sites/default/files/uploaded_resources/FOIA_7a_FY2020_Present_asof_260930.csv (dataset page: https://data.sba.gov/dataset/7a-504-foia). Downloaded 2026-12-11. The file's own `AsOfDate` column shows the snapshot was recorded 2026-09-30.
