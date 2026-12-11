@@ -1,0 +1,134 @@
+"""Request and validate OpenRouter filter suggestions."""
+
+import json
+import math
+from typing import Any
+
+import requests
+
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+OPENROUTER_MODEL = "openai/gpt-4o-mini"
+
+
+def dollars_to_thousands(amount: int | float | None) -> float | None:
+    if amount is None:
+        return None
+    return amount / 1000
+
+
+def thousands_to_dollars(amount: int | float | None) -> float | None:
+    if amount is None:
+        return None
+    return amount * 1000
+
+
+def suggest_filters(
+    description: str,
+    api_key: str,
+    industry_codes: list[Any],
+    states: list[str],
+) -> dict[str, Any]:
+    """Ask the selected model for filters and keep only database-backed values."""
+    response = requests.post(
+        OPENROUTER_URL,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://github.com/Yashu-Babson/sba-buybox-lens",
+            "X-Title": "SBA 7(a) Buybox lens",
+        },
+        json={
+            "model": OPENROUTER_MODEL,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "Interpret a business acquisition target as SBA 7(a) loan search filters. "
+                        "Return only a JSON object with naics_codes (array of NAICS code strings), "
+                        "state (two-letter US postal abbreviation or null), min_loan_amount "
+                        "(number of dollars or null), and max_loan_amount (number of dollars or null). "
+                        "Use the user's stated amount bounds when given. For a single approximate "
+                        "amount, suggest a reasonable lower and upper range around it. If an amount "
+                        "is not mentioned, use null for both amounts. Do not invent a location; use "
+                        "null when the user does not provide one."
+                    ),
+                },
+                {"role": "user", "content": description},
+            ],
+        },
+        timeout=30,
+    )
+    response.raise_for_status()
+
+    try:
+        response_data = response.json()
+        content = response_data["choices"][0]["message"]["content"]
+        suggestion = json.loads(content)
+    except (ValueError, KeyError, IndexError, TypeError) as error:
+        raise ValueError("The AI returned an unreadable filter suggestion.") from error
+
+    if not isinstance(suggestion, dict):
+        raise ValueError("The AI response must be a JSON object.")
+
+    proposed_codes = suggestion.get("naics_codes")
+    if not isinstance(proposed_codes, list):
+        raise ValueError("The AI response did not include a NAICS code list.")
+
+    known_codes = {}
+    for code in industry_codes:
+        known_codes[str(code).strip()] = code
+
+    valid_codes = []
+    invalid_codes = []
+    for code in proposed_codes:
+        if isinstance(code, (str, int)) and not isinstance(code, bool):
+            normalized_code = str(code).strip()
+            if normalized_code in known_codes:
+                database_code = known_codes[normalized_code]
+                if database_code not in valid_codes:
+                    valid_codes.append(database_code)
+            else:
+                invalid_codes.append(normalized_code)
+        else:
+            invalid_codes.append(str(code))
+
+    proposed_state = suggestion.get("state")
+    valid_state = None
+    invalid_state = None
+    if proposed_state is not None:
+        if not isinstance(proposed_state, str):
+            invalid_state = str(proposed_state)
+        else:
+            normalized_state = proposed_state.strip().upper()
+            for state in states:
+                if state.upper() == normalized_state:
+                    valid_state = state
+                    break
+            if valid_state is None:
+                invalid_state = normalized_state
+
+    min_amount = suggestion.get("min_loan_amount")
+    max_amount = suggestion.get("max_loan_amount")
+    if min_amount is None and max_amount is None:
+        pass
+    elif (
+        isinstance(min_amount, bool)
+        or not isinstance(min_amount, (int, float))
+        or isinstance(max_amount, bool)
+        or not isinstance(max_amount, (int, float))
+        or not math.isfinite(min_amount)
+        or not math.isfinite(max_amount)
+        or min_amount < 0
+        or max_amount < min_amount
+    ):
+        raise ValueError("The AI returned an invalid loan amount range.")
+
+    return {
+        "naics_codes": valid_codes,
+        "invalid_naics_codes": invalid_codes,
+        "state": valid_state,
+        "invalid_state": invalid_state,
+        "min_loan_amount": min_amount,
+        "max_loan_amount": max_amount,
+    }

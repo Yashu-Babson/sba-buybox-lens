@@ -24,4 +24,24 @@ How people will access it: A public marimo app deployed on Render, with setup in
 
 1. Open this folder in a terminal.
 2. `uv sync`
-3. `uv run marimo run <your-notebook>.py`, with the path to your notebook in place of `<your-notebook>.py`, angle brackets included.
+3. `uv run python db/download_data.py` to download the SBA source files into `db/data/` (not committed).
+4. `uv run python db/build.py` to build `db/database.duckdb` from those files (not committed).
+5. `uv run marimo run app.py` to run the app, or `uv run marimo edit app.py` to edit it.
+
+## OpenRouter setup
+
+The AI filter suggestions use the `openai/gpt-4o-mini` model through OpenRouter. To use them locally, copy `.env.example` to a new `.env` file in the repository root and replace the placeholder with your key:
+
+```text
+OPENROUTER_API_KEY=your_real_key_here
+```
+
+Enter the real key only in `.env`, which Git ignores; do not put it in `.env.example` or commit it. The app loads `.env` automatically. On Render, add `OPENROUTER_API_KEY` under the service's environment settings instead of uploading a `.env` file. Manual filters still work if the key is missing or OpenRouter is unavailable.
+
+Live OpenRouter testing is still pending; the AI request is covered by tests using a mocked response and requires a privately configured API key for a live test.
+
+## Data sources
+
+- SBA 7(a) FOIA data, FY2020-Present: https://data.sba.gov/sites/default/files/uploaded_resources/FOIA_7a_FY2020_Present_asof_260930.csv (dataset page: https://data.sba.gov/dataset/7a-504-foia). Downloaded 2026-12-11. The file's own `AsOfDate` column shows the snapshot was recorded 2026-09-30.
+- SBA 7(a)/504 FOIA data dictionary: https://data.sba.gov/sites/default/files/uploaded_resources/7a_504_foia_data_dictionary.xlsx. Downloaded 2026-12-11.
+- Both files are fetched by `db/download_data.py` (`uv run python db/download_data.py`) into `db/data/`, which is not committed because the raw CSV is too large for the repo.

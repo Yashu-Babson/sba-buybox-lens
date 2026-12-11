@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.14,<3.15"
 dependencies = [
     "marimo[recommended]",
+    "openpyxl>=3.1.5",
     "python-dotenv",
     "requests",
 ]

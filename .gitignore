@@ -238,3 +238,8 @@ __marimo__/
 # A DuckDB database is made again by the code that builds it, so it stays out of git.
 # The pattern also covers the .wal file DuckDB writes beside it.
 *.duckdb*
+
+# Raw SBA downloads are large and are fetched again by db/download_data.py, so they
+# stay out of git too.
+db/data/*
+!db/data/.gitkeep
