@@ -36,17 +36,42 @@ def remove_value(selected_values: list[Any], value: Any) -> list[Any]:
     return updated_values
 
 
-def create_add_callback(
-    get_selected_values: Callable[[], list[Any]],
-    set_selected_values: Callable[[list[Any]], None],
-) -> Callable[[Any], None]:
-    def add_choice(value: Any) -> None:
-        selected_values = get_selected_values()
-        updated_values = add_value(selected_values, value)
-        if updated_values != selected_values:
-            set_selected_values(updated_values)
+def resettable_search_dropdown(
+    mo: Any,
+    options: dict[str, Any] | list[Any],
+    get_active_selector: Callable[[], int],
+    set_active_selector: Callable[[int], None],
+    on_add: Callable[[Any], bool],
+    label: str,
+) -> Any:
+    def add_and_reset(value: Any) -> None:
+        if on_add(value):
+            set_active_selector(1 - get_active_selector())
 
-    return add_choice
+    first_dropdown = mo.ui.dropdown(
+        options=options,
+        value=None,
+        allow_select_none=True,
+        searchable=True,
+        label=label,
+        full_width=True,
+        on_change=add_and_reset,
+    )
+    second_dropdown = mo.ui.dropdown(
+        options=options,
+        value=None,
+        allow_select_none=True,
+        searchable=True,
+        label=label,
+        full_width=True,
+        on_change=add_and_reset,
+    )
+    # Moving between output slots unmounts the prior widget and clears its local search text.
+    if get_active_selector() == 0:
+        active_dropdowns = [first_dropdown, mo.md("")]
+    else:
+        active_dropdowns = [mo.md(""), second_dropdown]
+    return mo.vstack(active_dropdowns, gap=0)
 
 
 def multi_choice_control(
@@ -56,6 +81,8 @@ def multi_choice_control(
     set_selected_values: Callable[[list[Any]], None],
     item_label: str,
     selected_label: str,
+    get_active_selector: Callable[[], int],
+    set_active_selector: Callable[[int], None],
     search_options: dict[str, Any] | None = None,
 ) -> Any:
     if isinstance(options, dict):
@@ -66,17 +93,23 @@ def multi_choice_control(
             option_items.append((str(option), option))
     selected_values = get_selected_values()
 
-    choice = mo.ui.dropdown(
-        options=search_options if search_options is not None else options,
-        value=None,
-        allow_select_none=True,
-        searchable=True,
-        label=f"Choose {item_label} to add",
-        full_width=True,
-        on_change=create_add_callback(
-            get_selected_values,
-            set_selected_values,
-        ),
+    displayed_options = search_options if search_options is not None else options
+
+    def add_choice(value: Any) -> bool:
+        selected_values = get_selected_values()
+        updated_values = add_value(selected_values, value)
+        if updated_values != selected_values:
+            set_selected_values(updated_values)
+            return True
+        return False
+
+    choice = resettable_search_dropdown(
+        mo,
+        displayed_options,
+        get_active_selector,
+        set_active_selector,
+        add_choice,
+        f"Choose {item_label} to add",
     )
 
     selected_items = []

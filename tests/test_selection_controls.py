@@ -51,6 +51,9 @@ class SelectionValueTests(unittest.TestCase):
         }
         search_options = industry_search_options(official_options)
         selected, set_selected = mo.state([], allow_self_loops=True)
+        active_selector, set_active_selector = mo.state(
+            0, allow_self_loops=True
+        )
 
         def create_control():
             return multi_choice_control(
@@ -61,6 +64,8 @@ class SelectionValueTests(unittest.TestCase):
                 "industry",
                 "Selected industries",
                 search_options=search_options,
+                get_active_selector=active_selector,
+                set_active_selector=set_active_selector,
             )
 
         alias_label = (
@@ -68,12 +73,15 @@ class SelectionValueTests(unittest.TestCase):
         )
         control = create_control()
         dropdown = find_elements(control, "marimo-dropdown")[0]
+        initial_dropdown_id = dropdown._id
         dropdown._update([alias_label])
         self.assertEqual(selected(), [238220])
+        self.assertEqual(active_selector(), 1)
 
         control = create_control()
         dropdown = find_elements(control, "marimo-dropdown")[0]
         self.assertIsNone(dropdown.value)
+        self.assertNotEqual(dropdown._id, initial_dropdown_id)
         self.assertIn(
             "Plumbing, Heating, and Air-Conditioning Contractors (238220)",
             control.text,
@@ -161,6 +169,9 @@ class SelectionValueTests(unittest.TestCase):
             selected, set_selected = mo.state(
                 [], allow_self_loops=True
             )
+            active_selector, set_active_selector = mo.state(
+                0, allow_self_loops=True
+            )
 
             def create_control():
                 return multi_choice_control(
@@ -170,16 +181,21 @@ class SelectionValueTests(unittest.TestCase):
                     set_selected,
                     item_label,
                     selected_label,
+                    get_active_selector=active_selector,
+                    set_active_selector=set_active_selector,
                 )
 
             control = create_control()
             dropdown = find_elements(control, "marimo-dropdown")[0]
+            initial_dropdown_id = dropdown._id
             dropdown._update([first_label])
             self.assertEqual(selected(), [first_value])
+            self.assertEqual(active_selector(), 1)
 
             control = create_control()
             dropdown = find_elements(control, "marimo-dropdown")[0]
             self.assertIsNone(dropdown.value)
+            self.assertNotEqual(dropdown._id, initial_dropdown_id)
             self.assertIn(first_label, control.text)
             dropdown._update([second_label])
             self.assertEqual(selected(), [first_value, second_value])

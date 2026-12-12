@@ -32,6 +32,7 @@ def _():
         industry_search_options,
         multi_choice_control,
         remove_value,
+        resettable_search_dropdown,
     )
     from market_overview import (
         DATA_SNAPSHOT_DATE,
@@ -60,6 +61,7 @@ def _():
         thousands_to_dollars,
         multi_choice_control,
         industry_search_options,
+        resettable_search_dropdown,
         run_market_overview,
         validate_filters,
         suggestion_executor,
@@ -185,8 +187,14 @@ def _(
     overview_industries, set_overview_industries = mo.state(
         [], allow_self_loops=True
     )
+    overview_industry_selector, set_overview_industry_selector = mo.state(
+        0, allow_self_loops=True
+    )
     overview_states, set_overview_states = mo.state(
         [], allow_self_loops=True
+    )
+    overview_state_selector, set_overview_state_selector = mo.state(
+        0, allow_self_loops=True
     )
     overview_minimum, set_overview_minimum = mo.state(
         min_amount_thousands, allow_self_loops=True
@@ -200,16 +208,20 @@ def _(
         overview_dates,
         overview_default_filters,
         overview_industries,
+        overview_industry_selector,
         overview_maximum,
         overview_minimum,
         overview_states,
+        overview_state_selector,
         overview_update_error,
         set_overview_applied_filters,
         set_overview_dates,
         set_overview_industries,
+        set_overview_industry_selector,
         set_overview_maximum,
         set_overview_minimum,
         set_overview_states,
+        set_overview_state_selector,
         set_overview_update_error,
     )
 
@@ -225,15 +237,19 @@ def _(
     multi_choice_control,
     overview_dates,
     overview_industries,
+    overview_industry_selector,
     overview_maximum,
     overview_minimum,
     overview_states,
+    overview_state_selector,
     set_overview_applied_filters,
     set_overview_dates,
     set_overview_industries,
+    set_overview_industry_selector,
     set_overview_maximum,
     set_overview_minimum,
     set_overview_states,
+    set_overview_state_selector,
     set_overview_update_error,
     overview_default_filters,
     state_options,
@@ -282,6 +298,8 @@ def _(
         "industry",
         "Selected industries (empty means all)",
         search_options=industry_search_options(industry_options),
+        get_active_selector=overview_industry_selector,
+        set_active_selector=set_overview_industry_selector,
     )
     overview_state_control = multi_choice_control(
         mo,
@@ -290,6 +308,8 @@ def _(
         set_overview_states,
         "borrower state",
         "Selected borrower states (empty means all)",
+        get_active_selector=overview_state_selector,
+        set_active_selector=set_overview_state_selector,
     )
     overview_minimum_input = mo.ui.number(
         start=0,
@@ -947,7 +967,13 @@ def _(max_amount_thousands, min_amount_thousands, mo):
     search_industries, set_search_industries = mo.state(
         [], allow_self_loops=True
     )
+    search_industry_selector, set_search_industry_selector = mo.state(
+        0, allow_self_loops=True
+    )
     search_states, set_search_states = mo.state([], allow_self_loops=True)
+    search_state_selector, set_search_state_selector = mo.state(
+        0, allow_self_loops=True
+    )
     search_minimum, set_search_minimum = mo.state(
         min_amount_thousands, allow_self_loops=True
     )
@@ -956,13 +982,17 @@ def _(max_amount_thousands, min_amount_thousands, mo):
     )
     return (
         search_industries,
+        search_industry_selector,
         search_maximum,
         search_minimum,
         search_states,
+        search_state_selector,
         set_search_industries,
+        set_search_industry_selector,
         set_search_maximum,
         set_search_minimum,
         set_search_states,
+        set_search_state_selector,
     )
 
 
@@ -1138,15 +1168,19 @@ def _(
     mo,
     OPENROUTER_MODEL,
     search_industries,
+    search_industry_selector,
     search_maximum,
     search_minimum,
     search_states,
+    search_state_selector,
     set_search_request,
     set_search_draft_changed,
     set_search_industries,
+    set_search_industry_selector,
     set_search_maximum,
     set_search_minimum,
     set_search_states,
+    set_search_state_selector,
     multi_choice_control,
     state_options,
 ):
@@ -1204,6 +1238,8 @@ def _(
         "industry",
         "Selected industries",
         search_options=industry_search_options(industry_options),
+        get_active_selector=search_industry_selector,
+        set_active_selector=set_search_industry_selector,
     )
     state_control = multi_choice_control(
         mo,
@@ -1212,6 +1248,8 @@ def _(
         set_states_and_mark,
         "borrower state",
         "Selected borrower states",
+        get_active_selector=search_state_selector,
+        set_active_selector=set_search_state_selector,
     )
     ai_proposal_summary = mo.md("")
     if ai_suggestion is not None:
@@ -1591,10 +1629,16 @@ def _(max_amount_thousands, min_amount_thousands, mo):
     compare_industries_selected, set_compare_industries_selected = mo.state(
         [], allow_self_loops=True
     )
+    compare_industry_selector_index, set_compare_industry_selector_index = mo.state(
+        0, allow_self_loops=True
+    )
     compare_submission, set_compare_submission = mo.state(None)
     compare_has_results, set_compare_has_results = mo.state(False)
     compare_states, set_compare_states = mo.state(
         [], allow_self_loops=True
+    )
+    compare_state_selector, set_compare_state_selector = mo.state(
+        0, allow_self_loops=True
     )
     compare_minimum, set_compare_minimum = mo.state(
         min_amount_thousands, allow_self_loops=True
@@ -1609,19 +1653,23 @@ def _(max_amount_thousands, min_amount_thousands, mo):
     return (
         compare_draft_changed,
         compare_has_results,
+        compare_industry_selector_index,
         compare_industries_selected,
         compare_maximum,
         compare_minimum,
         compare_selection_message,
         compare_states,
+        compare_state_selector,
         compare_submission,
         set_compare_draft_changed,
         set_compare_has_results,
+        set_compare_industry_selector_index,
         set_compare_industries_selected,
         set_compare_maximum,
         set_compare_minimum,
         set_compare_selection_message,
         set_compare_states,
+        set_compare_state_selector,
         set_compare_submission,
     )
 
@@ -1633,21 +1681,24 @@ def _(
     min_amount_thousands,
     compare_draft_changed,
     compare_has_results,
+    compare_industry_selector_index,
     compare_industries_selected,
     compare_maximum,
     compare_minimum,
     compare_selection_message,
     compare_states,
+    compare_state_selector,
     mo,
     set_compare_draft_changed,
     set_compare_has_results,
+    set_compare_industry_selector_index,
     set_compare_industries_selected,
     set_compare_maximum,
     set_compare_minimum,
     set_compare_selection_message,
     set_compare_states,
+    set_compare_state_selector,
     set_compare_submission,
-    compare_submission,
     state_options,
 ):
     def add_comparison_industry(value):
@@ -1658,10 +1709,12 @@ def _(
                 set_compare_industries_selected(updated)
                 set_compare_draft_changed(True)
                 set_compare_selection_message(None)
+                return True
             else:
                 set_compare_selection_message(
                     "You can compare up to five industries at a time."
                 )
+        return False
 
     def remove_comparison_industry(value):
         updated = remove_value(compare_industries_selected(), value)
@@ -1670,14 +1723,13 @@ def _(
             set_compare_draft_changed(True)
             set_compare_selection_message(None)
 
-    compare_industry_selector = mo.ui.dropdown(
-        options=industry_search_options(industry_options),
-        value=None,
-        allow_select_none=True,
-        searchable=True,
-        label="Search industry description or NAICS code to add",
-        full_width=True,
-        on_change=add_comparison_industry,
+    compare_industry_selector = resettable_search_dropdown(
+        mo,
+        industry_search_options(industry_options),
+        compare_industry_selector_index,
+        set_compare_industry_selector_index,
+        add_comparison_industry,
+        "Search industry description or NAICS code to add",
     )
 
     _compare_labels_by_code = {}
@@ -1724,6 +1776,9 @@ def _(
         update_compare_states,
         "borrower state",
         "Selected shared borrower states",
+        search_options=None,
+        get_active_selector=compare_state_selector,
+        set_active_selector=set_compare_state_selector,
     )
 
     def update_compare_minimum(value):
@@ -1778,6 +1833,18 @@ def _(
             return "Comparison filters changed—click Compare industries to update results."
         return None
 
+    def comparison_guidance(industry_count, has_results):
+        if has_results:
+            return None
+        if industry_count < 2:
+            return "Select at least two industries and click Compare industries."
+        if industry_count > 5:
+            return "Select no more than five industries before comparing."
+        return "Ready to compare—click Compare industries."
+
+    _comparison_guidance_text = comparison_guidance(
+        len(compare_industries_selected()), compare_has_results()
+    )
     compare_fields = mo.vstack(
         [
             mo.md("**Selected industries**"),
@@ -1787,11 +1854,8 @@ def _(
             compare_selection_message
             if compare_selection_message() is not None
             else mo.md(""),
-            mo.callout(
-                "Select at least two industries and click Compare industries.",
-                kind="neutral",
-            )
-            if compare_submission() is None
+            mo.callout(_comparison_guidance_text, kind="neutral")
+            if _comparison_guidance_text is not None
             else mo.md(""),
             compare_state_control,
             compare_minimum_input,
@@ -1830,6 +1894,7 @@ def _(
         compare_industry_selector,
         compare_maximum_input,
         compare_minimum_input,
+        comparison_guidance,
         comparison_pending_notice,
         comparison_filters_display,
         remove_comparison_industry,

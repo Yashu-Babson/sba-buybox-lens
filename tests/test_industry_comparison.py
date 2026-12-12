@@ -7,6 +7,16 @@ from app import app
 from industry_comparison import compare_industries
 
 
+def find_elements(container, component_name):
+    found = []
+    if getattr(container, "_name", None) == component_name:
+        found.append(container)
+    if hasattr(container, "_live_children"):
+        for child in container._live_children:
+            found.extend(find_elements(child, component_name))
+    return found
+
+
 class IndustryComparisonTests(unittest.TestCase):
     def setUp(self):
         self.con = duckdb.connect(":memory:")
@@ -177,11 +187,14 @@ class IndustryComparisonTests(unittest.TestCase):
         alias_label = (
             "Plumbing, Heating, and Air-Conditioning Contractors (238220) — HVAC"
         )
-        selector = definitions["compare_industry_selector"]
+        selector = find_elements(
+            definitions["compare_industry_selector"], "marimo-dropdown"
+        )[0]
         self.assertIn(alias_label, selector.options)
         selector._update([alias_label])
         self.assertEqual(definitions["compare_industries_selected"](), [238220])
         self.assertEqual(selector.value, 238220)
+        self.assertEqual(definitions["compare_industry_selector_index"](), 1)
         definitions["add_comparison_industry"](238220)
         self.assertEqual(definitions["compare_industries_selected"](), [238220])
 
@@ -199,6 +212,13 @@ class IndustryComparisonTests(unittest.TestCase):
             pending_notice(True, True),
             "Comparison filters changed—click Compare industries to update results.",
         )
+        comparison_guidance = definitions["comparison_guidance"]
+        self.assertIn("at least two", comparison_guidance(1, False))
+        self.assertEqual(
+            comparison_guidance(2, False),
+            "Ready to compare—click Compare industries.",
+        )
+        self.assertIsNone(comparison_guidance(2, True))
         self.assertFalse(definitions["compare_has_results"]())
         available_codes = list(definitions["industry_options"].values())
         definitions["add_comparison_industry"](available_codes[0])
