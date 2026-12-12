@@ -4,7 +4,12 @@ from types import SimpleNamespace
 import marimo as mo
 
 from marimo._runtime.runtime import Kernel
-from selection_controls import add_value, multi_choice_control, remove_value
+from selection_controls import (
+    add_value,
+    industry_search_options,
+    multi_choice_control,
+    remove_value,
+)
 
 
 def find_elements(container, component_name):
@@ -25,6 +30,57 @@ def find_button(container, label):
 
 
 class SelectionValueTests(unittest.TestCase):
+    def test_industry_search_alias_preserves_official_label_and_code(self):
+        official_options = {
+            "Plumbing, Heating, and Air-Conditioning Contractors (238220)": 238220,
+            "Other industry (123456)": 123456,
+        }
+
+        search_options = industry_search_options(official_options)
+
+        alias_label = (
+            "Plumbing, Heating, and Air-Conditioning Contractors (238220) — HVAC"
+        )
+        self.assertIn(alias_label, search_options)
+        self.assertEqual(search_options[alias_label], 238220)
+        self.assertEqual(search_options["Other industry (123456)"], 123456)
+
+    def test_alias_selection_keeps_official_value_and_resets_dropdown(self):
+        official_options = {
+            "Plumbing, Heating, and Air-Conditioning Contractors (238220)": 238220,
+        }
+        search_options = industry_search_options(official_options)
+        selected, set_selected = mo.state([], allow_self_loops=True)
+
+        def create_control():
+            return multi_choice_control(
+                mo,
+                official_options,
+                selected,
+                set_selected,
+                "industry",
+                "Selected industries",
+                search_options=search_options,
+            )
+
+        alias_label = (
+            "Plumbing, Heating, and Air-Conditioning Contractors (238220) — HVAC"
+        )
+        control = create_control()
+        dropdown = find_elements(control, "marimo-dropdown")[0]
+        dropdown._update([alias_label])
+        self.assertEqual(selected(), [238220])
+
+        control = create_control()
+        dropdown = find_elements(control, "marimo-dropdown")[0]
+        self.assertIsNone(dropdown.value)
+        self.assertIn(
+            "Plumbing, Heating, and Air-Conditioning Contractors (238220)",
+            control.text,
+        )
+        dropdown._update([alias_label])
+        self.assertEqual(selected(), [238220])
+
     def test_add_preserves_choices_and_prevents_duplicates(self):
         selected = ["MA"]
 

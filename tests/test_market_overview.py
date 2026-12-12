@@ -472,6 +472,34 @@ class MarketOverviewTests(unittest.TestCase):
         self.assertEqual(definitions["search_request"](), submitted)
         self.assertTrue(definitions["search_draft_changed"]())
 
+    def test_hvac_alias_adds_official_industry_in_overview_and_search(self):
+        _, definitions = app.run()
+        alias_label = (
+            "Plumbing, Heating, and Air-Conditioning Contractors (238220) — HVAC"
+        )
+        self.assertEqual(
+            definitions["industry_search_options"](
+                {"Plumbing, Heating, and Air-Conditioning Contractors (238220)": 238220}
+            )[alias_label],
+            238220,
+        )
+
+        overview_dropdown = find_elements(
+            definitions["overview_industry_control"], "marimo-dropdown"
+        )[0]
+        self.assertIn(alias_label, overview_dropdown.options)
+        overview_dropdown._update([alias_label])
+        self.assertEqual(definitions["overview_industries"](), [238220])
+
+        search_dropdown = find_elements(
+            definitions["industry_control"], "marimo-dropdown"
+        )[0]
+        self.assertIn(alias_label, search_dropdown.options)
+        search_dropdown._update([alias_label])
+        self.assertEqual(definitions["search_industries"](), [238220])
+        self.assertIsNone(definitions["ai_job"]())
+        self.assertIsNone(definitions["search_request"]())
+
 
 if __name__ == "__main__":
     unittest.main()

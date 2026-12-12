@@ -4,6 +4,23 @@ from collections.abc import Callable
 from typing import Any
 
 
+INDUSTRY_SEARCH_ALIASES = {
+    238220: ["HVAC"],
+}
+
+
+def industry_search_options(official_options: dict[str, int]) -> dict[str, int]:
+    search_options = {}
+    for label, code in official_options.items():
+        aliases = INDUSTRY_SEARCH_ALIASES.get(code, [])
+        search_label = label
+        if aliases:
+            search_label = f"{label} — {' / '.join(aliases)}"
+        search_options[search_label] = code
+
+    return search_options
+
+
 def add_value(selected_values: list[Any], value: Any) -> list[Any]:
     updated_values = list(selected_values)
     if value is not None and value not in updated_values:
@@ -39,6 +56,7 @@ def multi_choice_control(
     set_selected_values: Callable[[list[Any]], None],
     item_label: str,
     selected_label: str,
+    search_options: dict[str, Any] | None = None,
 ) -> Any:
     if isinstance(options, dict):
         option_items = list(options.items())
@@ -49,7 +67,7 @@ def multi_choice_control(
     selected_values = get_selected_values()
 
     choice = mo.ui.dropdown(
-        options=options,
+        options=search_options if search_options is not None else options,
         value=None,
         allow_select_none=True,
         searchable=True,

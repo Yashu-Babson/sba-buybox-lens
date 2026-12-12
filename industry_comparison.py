@@ -1,4 +1,4 @@
-"""SQL summary for comparing one industry with shared search filters."""
+"""Parameterized SQL aggregates for comparing a shortlist of industries."""
 
 from typing import Any
 
@@ -12,91 +12,165 @@ STATUS_LABELS = {
 }
 
 
-def compare_industry(
+def compare_industries(
     con: Any,
-    industry_code: Any,
+    industry_codes: list[int],
     states: list[str],
     min_amount: float,
     max_amount: float,
 ) -> dict[str, Any]:
+    if len(industry_codes) < 2:
+        raise ValueError("Select at least two industries to compare.")
+    if len(industry_codes) > 5:
+        raise ValueError("Select no more than five industries to compare.")
+    if len(industry_codes) != len(set(industry_codes)):
+        raise ValueError("Each industry can be selected only once.")
+    if min_amount > max_amount:
+        raise ValueError("The minimum loan amount must not be greater than the maximum.")
+
     conditions = [
-        "loans.NaicsCode = ?",
+        "loans.NaicsCode = ANY(?)",
         "loans.GrossApproval BETWEEN ? AND ?",
     ]
-    params: list[Any] = [industry_code, min_amount, max_amount]
-
+    params: list[Any] = [
+        industry_codes,
+        min_amount,
+        max_amount,
+    ]
     if states:
         conditions.append("loans.BorrState = ANY(?)")
         params.append(states)
-
     where_clause = " AND ".join(conditions)
-    rows = con.execute(
-        f"""
+
+    summary_query = f"""
         WITH filtered_loans AS (
-            SELECT loans.NaicsCode, loans.BankName, loans.GrossApproval, loans.LoanStatus
+            SELECT loans.NaicsCode, loans.BankName, loans.GrossApproval
             FROM loans
             WHERE {where_clause}
         ),
         joined_loans AS (
-            SELECT filtered_loans.BankName, filtered_loans.GrossApproval, filtered_loans.LoanStatus
+            SELECT
+                filtered_loans.NaicsCode,
+                filtered_loans.BankName,
+                filtered_loans.GrossApproval
             FROM filtered_loans
             JOIN industries ON filtered_loans.NaicsCode = industries.NaicsCode
         ),
-        row_counts AS (
-            SELECT
-                (SELECT COUNT(*) FROM filtered_loans) AS before_join_count,
-                (SELECT COUNT(*) FROM joined_loans) AS after_join_count
+        before_counts AS (
+            SELECT NaicsCode, COUNT(*) AS row_count
+            FROM filtered_loans
+            GROUP BY NaicsCode
         ),
-        loan_stats AS (
-            SELECT COUNT(*) AS loan_count, MEDIAN(GrossApproval) AS median_amount
+        after_counts AS (
+            SELECT NaicsCode, COUNT(*) AS row_count
             FROM joined_loans
+            GROUP BY NaicsCode
         ),
         lender_counts AS (
-            SELECT BankName, COUNT(*) AS lender_loan_count
+            SELECT NaicsCode, BankName, COUNT(*) AS lender_loan_count
             FROM joined_loans
-            GROUP BY BankName
+            WHERE BankName IS NOT NULL
+            GROUP BY NaicsCode, BankName
         ),
-        top_lender AS (
-            SELECT BankName, lender_loan_count
+        ranked_lenders AS (
+            SELECT
+                NaicsCode,
+                BankName,
+                lender_loan_count,
+                ROW_NUMBER() OVER (
+                    PARTITION BY NaicsCode
+                    ORDER BY lender_loan_count DESC, BankName ASC
+                ) AS lender_rank
             FROM lender_counts
-            ORDER BY lender_loan_count DESC, BankName ASC NULLS LAST
-            LIMIT 1
-        ),
-        status_counts AS (
-            SELECT LoanStatus, COUNT(*) AS status_loan_count
-            FROM joined_loans
-            GROUP BY LoanStatus
         )
         SELECT
-            row_counts.before_join_count,
-            row_counts.after_join_count,
-            loan_stats.loan_count,
-            loan_stats.median_amount,
-            top_lender.BankName,
-            top_lender.lender_loan_count,
-            status_counts.LoanStatus,
-            status_counts.status_loan_count
-        FROM row_counts
-        CROSS JOIN loan_stats
-        LEFT JOIN top_lender ON TRUE
-        LEFT JOIN status_counts ON TRUE
-        ORDER BY status_counts.status_loan_count DESC NULLS LAST, status_counts.LoanStatus ASC NULLS LAST
-        """,
-        params,
-    ).fetchall()
+            industries.NaicsDescription,
+            industries.NaicsCode,
+            COUNT(joined_loans.NaicsCode) AS loan_count,
+            SUM(joined_loans.GrossApproval) AS total_approved_dollars,
+            MEDIAN(joined_loans.GrossApproval) AS median_loan,
+            COUNT(DISTINCT joined_loans.BankName) AS lender_count,
+            ranked_lenders.BankName AS leading_lender,
+            ranked_lenders.lender_loan_count AS leading_lender_loan_count,
+            COALESCE(before_counts.row_count, 0) AS before_join_count,
+            COALESCE(after_counts.row_count, 0) AS after_join_count
+        FROM industries
+        JOIN (SELECT UNNEST(?) AS NaicsCode) AS requested
+            ON industries.NaicsCode = requested.NaicsCode
+        LEFT JOIN joined_loans ON industries.NaicsCode = joined_loans.NaicsCode
+        LEFT JOIN before_counts ON industries.NaicsCode = before_counts.NaicsCode
+        LEFT JOIN after_counts ON industries.NaicsCode = after_counts.NaicsCode
+        LEFT JOIN ranked_lenders
+            ON industries.NaicsCode = ranked_lenders.NaicsCode
+            AND ranked_lenders.lender_rank = 1
+        GROUP BY
+            industries.NaicsDescription,
+            industries.NaicsCode,
+            ranked_lenders.BankName,
+            ranked_lenders.lender_loan_count,
+            before_counts.row_count,
+            after_counts.row_count
+        ORDER BY industries.NaicsDescription, industries.NaicsCode
+    """
+    summary_params = [*params, industry_codes]
+    summary_rows = con.execute(summary_query, summary_params).fetchall()
 
-    first_row = rows[0]
-    status_breakdown = []
-    for row in rows:
-        if row[7] is not None:
-            status_breakdown.append((row[6], row[7]))
+    status_query = f"""
+        WITH filtered_loans AS (
+            SELECT loans.NaicsCode, loans.LoanStatus
+            FROM loans
+            WHERE {where_clause}
+        ),
+        joined_loans AS (
+            SELECT filtered_loans.NaicsCode, filtered_loans.LoanStatus
+            FROM filtered_loans
+            JOIN industries ON filtered_loans.NaicsCode = industries.NaicsCode
+        )
+        SELECT NaicsCode, LoanStatus, COUNT(*) AS loan_count
+        FROM joined_loans
+        GROUP BY NaicsCode, LoanStatus
+        ORDER BY NaicsCode, loan_count DESC, LoanStatus ASC NULLS LAST
+    """
+    status_rows = con.execute(status_query, params).fetchall()
 
-    return {
-        "before_join_count": first_row[0],
-        "after_join_count": first_row[1],
-        "loan_count": first_row[2],
-        "median_amount": first_row[3],
-        "top_lender": first_row[4],
-        "top_lender_count": first_row[5],
-        "status_breakdown": status_breakdown,
-    }
+    row_counts = {}
+    for row in summary_rows:
+        industry_code = row[1]
+        before_count = row[8]
+        after_count = row[9]
+        row_counts[industry_code] = {
+            "before_join": before_count,
+            "after_join": after_count,
+        }
+        if before_count != after_count:
+            raise RuntimeError(
+                f"Industry lookup join changed {industry_code} loan rows "
+                f"from {before_count} to {after_count}."
+            )
+
+    status_breakdowns = {}
+    for row in status_rows:
+        industry_code = row[0]
+        if industry_code not in status_breakdowns:
+            status_breakdowns[industry_code] = []
+        status_breakdowns[industry_code].append((row[1], row[2]))
+
+    results = []
+    for row in summary_rows:
+        results.append(
+            {
+                "industry": row[0],
+                "naics_code": row[1],
+                "loan_count": row[2],
+                "total_approved_dollars": row[3],
+                "median_loan": row[4],
+                "lender_count": row[5],
+                "leading_lender": row[6],
+                "leading_lender_loan_count": row[7],
+                "before_join_count": row[8],
+                "after_join_count": row[9],
+                "status_breakdown": status_breakdowns.get(row[1], []),
+            }
+        )
+
+    return {"results": results, "row_counts": row_counts}
