@@ -28,6 +28,8 @@ How people will access it: A public marimo app deployed on Render, with setup in
 4. `uv run python db/build.py` to build `db/database.duckdb` from those files (not committed).
 5. `uv run marimo run app.py` to run the app, or `uv run marimo edit app.py` to edit it.
 
+For an AI-assisted search, submit a one-sentence target description, review or edit the proposed filters, then click **Apply filters and search**. To search manually, choose the filters and click **Search**. Search results appear below the controls after submission.
+
 ## Deploy on Render
 
 This repository includes a Render Blueprint in `render.yaml`. To create the public app:
@@ -58,7 +60,7 @@ The live OpenRouter filter test uses a Massachusetts plumbing/HVAC search for SB
 
 ## Compare two industries
 
-Choose two different industries, then apply shared borrower-state and approved-loan amount filters. Leave the state selector empty to include all borrower states. Enter both loan amounts in thousands of dollars; for example, `2000` means `$2,000,000`.
+The comparison starts with both industry selectors empty. Search either selector by industry description or NAICS code, choose two different industries you are considering, set the shared borrower-state and approved-loan amount filters, then click **Compare industries**. Results appear only after submission. Leave the state selector empty to include all borrower states. Enter both loan amounts in thousands of dollars; for example, `2000` means `$2,000,000`.
 
 The comparison shows each industry's matching loan count, median approved loan amount, top lender, and recorded loan-status breakdown side by side, plus a chart comparing loan counts. All loans recorded in the source snapshot are included in the count, median, and top-lender calculations, regardless of status; cancelled, charged-off, committed, exempt, and paid-in-full loans are not filtered out. The status breakdown includes every status present in the matching loans, including missing statuses. It is not a paid-in-full-only comparison.
 

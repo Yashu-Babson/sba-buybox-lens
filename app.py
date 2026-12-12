@@ -71,6 +71,15 @@ def _(mo):
 
 @app.cell
 def _(mo):
+    search_request, set_search_request = mo.state(None)
+    return search_request, set_search_request
+
+
+@app.cell
+def _(mo, set_search_request):
+    def clear_search_results(_):
+        set_search_request(None)
+
     ai_request_form = mo.ui.text_area(
         label="Describe your target business in one sentence",
         placeholder="HVAC or plumbing services in Massachusetts, seeking an SBA loan around $3M.",
@@ -80,6 +89,7 @@ def _(mo):
     ).form(
         submit_button_label="Suggest filters",
         bordered=False,
+        on_change=clear_search_results,
     )
     return (ai_request_form,)
 
@@ -200,12 +210,6 @@ def _(ai_status, ai_suggestion, mo, OPENROUTER_MODEL):
 
 
 @app.cell
-def _(mo):
-    filter_mode, set_filter_mode = mo.state("manual")
-    return filter_mode, set_filter_mode
-
-
-@app.cell
 def _(
     ai_suggestion,
     dollars_to_thousands,
@@ -213,7 +217,7 @@ def _(
     max_amount_thousands,
     min_amount_thousands,
     mo,
-    set_filter_mode,
+    set_search_request,
     state_options,
 ):
     if ai_suggestion is not None:
@@ -225,8 +229,18 @@ def _(
         if proposed_max_thousands is None:
             proposed_max_thousands = max_amount_thousands
 
-        def activate_ai_filters(value):
-            set_filter_mode("ai")
+        def apply_ai_filters(value):
+            selected_states = []
+            if value["state"] is not None:
+                selected_states.append(value["state"])
+            set_search_request(
+                {
+                    "industries": list(value["industries"]),
+                    "states": selected_states,
+                    "minimum": value["minimum"],
+                    "maximum": value["maximum"],
+                }
+            )
 
         ai_review_fields = mo.md(
             """
@@ -268,8 +282,8 @@ def _(
             ),
         )
         ai_review_form = ai_review_fields.form(
-            submit_button_label="Apply suggested filters",
-            on_change=activate_ai_filters,
+            submit_button_label="Apply filters and search",
+            on_change=apply_ai_filters,
         )
     else:
         ai_review_form = None
@@ -287,25 +301,6 @@ def _(ai_review_form):
 
 
 @app.cell
-def _(mo, set_filter_mode, using_ai_filters):
-    def use_manual_filters(_):
-        set_filter_mode("manual")
-
-    manual_filter_button = mo.ui.button(
-        on_click=use_manual_filters,
-        label="Use manual filters",
-    )
-    if using_ai_filters:
-        filter_source_display = mo.hstack(
-            [mo.md("**Filter source:** AI suggestions"), manual_filter_button]
-        )
-    else:
-        filter_source_display = mo.md("**Filter source:** Manual filters")
-    filter_source_display
-    return (manual_filter_button,)
-
-
-@app.cell
 def _(mo):
     mo.md("""
     ## Filters
@@ -314,92 +309,99 @@ def _(mo):
 
 
 @app.cell
-def _(industry_options, max_amount_thousands, min_amount_thousands, mo, state_options):
-    industry_filter = mo.ui.multiselect(
-        options=industry_options,
-        label="Industry (NAICS)",
-    )
-    state_filter = mo.ui.multiselect(
-        options=state_options,
-        label="Borrower state",
-    )
-    # step=0.001 lets a person type fractions of a thousand, i.e. precise to the dollar.
-    min_amount_filter = mo.ui.number(
-        start=0,
-        step=0.001,
-        value=min_amount_thousands,
-        label="Minimum loan amount (thousands of $)",
-        full_width=True,
-    )
-    max_amount_filter = mo.ui.number(
-        start=0,
-        step=0.001,
-        value=max_amount_thousands,
-        label="Maximum loan amount (thousands of $)",
-        full_width=True,
-    )
-    return industry_filter, max_amount_filter, min_amount_filter, state_filter
+def _(
+    industry_options,
+    max_amount_thousands,
+    min_amount_thousands,
+    mo,
+    set_search_request,
+    state_options,
+):
+    def submit_manual_search(values):
+        set_search_request(
+            {
+                "industries": list(values["industries"]),
+                "states": list(values["states"]),
+                "minimum": values["minimum"],
+                "maximum": values["maximum"],
+            }
+        )
 
+    manual_filter_fields = mo.md(
+        """
+        {industries}
 
-@app.cell
-def _(industry_filter, max_amount_filter, min_amount_filter, mo, state_filter):
-    mo.hstack([industry_filter, state_filter, min_amount_filter, max_amount_filter])
+        {states}
+
+        {minimum}
+
+        {maximum}
+        """
+    ).batch(
+        industries=mo.ui.multiselect(
+            options=industry_options,
+            label="Industry (NAICS)",
+            full_width=True,
+        ),
+        states=mo.ui.multiselect(
+            options=state_options,
+            label="Borrower state",
+            full_width=True,
+        ),
+        minimum=mo.ui.number(
+            start=0,
+            step=0.001,
+            value=min_amount_thousands,
+            label="Minimum loan amount (thousands of $)",
+            full_width=True,
+        ),
+        maximum=mo.ui.number(
+            start=0,
+            step=0.001,
+            value=max_amount_thousands,
+            label="Maximum loan amount (thousands of $)",
+            full_width=True,
+        ),
+    )
+    manual_search_form = manual_filter_fields.form(
+        submit_button_label="Search",
+        on_change=submit_manual_search,
+    )
+    manual_search_form
     return
 
 
 @app.cell
-def _(max_amount_filter, min_amount_filter):
-    manual_low_thousands = min_amount_filter.value
-    manual_high_thousands = max_amount_filter.value
-
-    manual_low_amount = manual_low_thousands * 1000 if manual_low_thousands is not None else None
-    manual_high_amount = manual_high_thousands * 1000 if manual_high_thousands is not None else None
-    return manual_high_amount, manual_low_amount
-
-
-@app.cell
 def _(
-    ai_review_form,
-    filter_mode,
-    industry_filter,
-    manual_high_amount,
-    manual_low_amount,
+    search_request,
     mo,
-    state_filter,
     thousands_to_dollars,
 ):
-    using_ai_filters = (
-        filter_mode == "ai"
-        and ai_review_form is not None
-        and ai_review_form.value is not None
-    )
-    if using_ai_filters:
-        review_values = ai_review_form.value
-        selected_codes = list(review_values["industries"])
-        selected_states = []
-        if review_values["state"] is not None:
-            selected_states.append(review_values["state"])
-        ai_low_thousands = review_values["minimum"]
-        ai_high_thousands = review_values["maximum"]
-        low_amount = thousands_to_dollars(ai_low_thousands)
-        high_amount = thousands_to_dollars(ai_high_thousands)
+    active_search_request = search_request()
+    search_submitted = active_search_request is not None
+    if search_submitted:
+        selected_codes = active_search_request["industries"]
+        selected_states = active_search_request["states"]
+        low_thousands = active_search_request["minimum"]
+        high_thousands = active_search_request["maximum"]
+        low_amount = thousands_to_dollars(low_thousands)
+        high_amount = thousands_to_dollars(high_thousands)
         amount_valid = (
-            ai_low_thousands is not None
-            and ai_high_thousands is not None
-            and ai_low_thousands <= ai_high_thousands
+            low_thousands is not None
+            and high_thousands is not None
+            and low_thousands <= high_thousands
         )
     else:
-        selected_codes = list(industry_filter.value)
-        selected_states = list(state_filter.value)
-        amount_valid = (
-            manual_low_amount is not None
-            and manual_high_amount is not None
-            and manual_low_amount <= manual_high_amount
-        )
-        low_amount = manual_low_amount
-        high_amount = manual_high_amount
+        selected_codes = []
+        selected_states = []
+        low_amount = None
+        high_amount = None
+        amount_valid = False
 
-    if amount_valid:
+    if not search_submitted:
+        amount_error = None
+        amount_range_caption = mo.md("")
+    elif amount_valid:
         amount_error = None
         amount_range_caption = mo.md(
             f"Interpreted range: **\\${low_amount:,.0f}** to **\\${high_amount:,.0f}**."
@@ -417,33 +419,27 @@ def _(
         amount_valid,
         high_amount,
         low_amount,
+        search_submitted,
         selected_codes,
         selected_states,
-        using_ai_filters,
     )
 
 
 @app.cell
-def _(amount_range_caption):
-    amount_range_caption
-    return
-
-
-@app.cell
-def _(amount_valid, high_amount, low_amount, selected_codes, selected_states):
+def _(amount_valid, high_amount, low_amount, search_submitted, selected_codes, selected_states):
     # Leaving a filter empty means "no restriction on that field", not "match nothing".
     conditions = []
     params = []
 
-    if selected_codes:
+    if search_submitted and selected_codes:
         conditions.append("industries.NaicsCode = ANY(?)")
         params.append(selected_codes)
 
-    if selected_states:
+    if search_submitted and selected_states:
         conditions.append("loans.BorrState = ANY(?)")
         params.append(selected_states)
 
-    if amount_valid:
+    if search_submitted and amount_valid:
         # BETWEEN is inclusive, so both the typed minimum and maximum amounts match.
         conditions.append("loans.GrossApproval BETWEEN ? AND ?")
         params.extend([low_amount, high_amount])
@@ -453,10 +449,10 @@ def _(amount_valid, high_amount, low_amount, selected_codes, selected_states):
 
 
 @app.cell
-def _(amount_valid, con, params, where_clause):
+def _(amount_valid, con, params, search_submitted, where_clause):
     # loans joined to industries on NaicsCode; the join is 1:1 so no loan is
     # duplicated or dropped (checked when db/build.py built this database).
-    if amount_valid:
+    if search_submitted and amount_valid:
         match_count = con.execute(
             f"""
             SELECT COUNT(*)
@@ -472,10 +468,10 @@ def _(amount_valid, con, params, where_clause):
 
 
 @app.cell
-def _(con, match_count, params, where_clause):
+def _(con, match_count, params, search_submitted, where_clause):
     # All of these stay as small, already-aggregated SQL results; the full
     # loans table (400k+ rows) is never pulled into Python.
-    if match_count:
+    if search_submitted and match_count:
         median_amount = con.execute(
             f"""
             SELECT MEDIAN(loans.GrossApproval)
@@ -518,32 +514,47 @@ def _(con, match_count, params, where_clause):
 
 
 @app.cell
-def _(amount_error, amount_valid, match_count, median_amount, mo):
-    mo.stop(not amount_valid, amount_error)
-    mo.stop(
-        not match_count,
-        mo.md("**No loans match these filters.** Try widening the loan amount range or clearing a filter."),
-    )
+def _(amount_error, amount_valid, match_count, median_amount, mo, search_submitted):
+    if not search_submitted:
+        search_results = mo.md("Use **Search** or **Apply filters and search** to see matching loans.")
+    elif not amount_valid:
+        search_results = mo.vstack(
+            [
+                mo.md("## Results"),
+                amount_error,
+            ]
+        )
+    elif not match_count:
+        search_results = mo.vstack(
+            [
+                mo.md("## Results"),
+                mo.callout(
+                    "No loans match these filters. Try a different industry, borrower state, or amount range.",
+                    kind="neutral",
+                ),
+            ]
+        )
+    else:
+        search_results = mo.md(
+            f"""
+            ## Results
 
-    mo.md(
-        f"""
-        ## Results
+            **{match_count:,} loans** match these filters.
+            Median approved loan amount: **${median_amount:,.0f}**.
 
-        **{match_count:,} loans** match these filters.
-        Median approved loan amount: **${median_amount:,.0f}**.
-
-        Both numbers above include loans of every status recorded in this snapshot,
-        including loans that were later **Cancelled** or **Charged off** — not just
-        loans that paid in full. See the status breakdown below for how many loans
-        fall into each category.
-        """
-    )
+            Both numbers above include loans of every status recorded in this snapshot,
+            including loans that were later **Cancelled** or **Charged off** — not just
+            loans that paid in full. See the status breakdown below for how many loans
+            fall into each category.
+            """
+        )
+    search_results
     return
 
 
 @app.cell
-def _(match_count, mo, status_counts, top_lenders):
-    mo.stop(not match_count)
+def _(match_count, mo, search_submitted, status_counts, top_lenders):
+    mo.stop(not search_submitted or not match_count)
 
     STATUS_LABELS = {
         "P I F": "Paid in full",
@@ -571,8 +582,8 @@ def _(match_count, mo, status_counts, top_lenders):
 
 
 @app.cell
-def _(alt, match_count, mo, top_lenders):
-    mo.stop(not match_count)
+def _(alt, match_count, mo, search_submitted, top_lenders):
+    mo.stop(not search_submitted or not match_count)
 
     chart = (
         alt.Chart(top_lenders)
@@ -591,10 +602,11 @@ def _(alt, match_count, mo, top_lenders):
 def _(mo):
     mo.md("""
     ---
-    ## Compare two industries
+    ## Compare industries
 
-    Choose two different NAICS industries and compare them using the same state
-    and approved loan amount filters. Amounts are entered in thousands of dollars.
+    Choose two industries you are considering, then compare them using the same
+    borrower-state and approved loan amount filters. Search the selectors by
+    industry description or NAICS code. Amounts are entered in thousands of dollars.
 
     All recorded loan statuses are included in each industry's loan count, median,
     and top-lender calculation, including cancelled and charged-off loans. The
@@ -606,125 +618,134 @@ def _(mo):
 
 @app.cell
 def _(industry_options, max_amount_thousands, min_amount_thousands, mo, state_options):
-    compare_industry_one = mo.ui.dropdown(
-        options=industry_options,
-        value=None,
-        allow_select_none=True,
-        searchable=True,
-        label="First industry",
-        full_width=True,
+    compare_fields = mo.md(
+        """
+        {industry_one}
+
+        {industry_two}
+
+        {states}
+
+        {minimum}
+
+        {maximum}
+        """
+    ).batch(
+        industry_one=mo.ui.dropdown(
+            options=industry_options,
+            value=None,
+            allow_select_none=True,
+            searchable=True,
+            label="First industry",
+            full_width=True,
+        ),
+        industry_two=mo.ui.dropdown(
+            options=industry_options,
+            value=None,
+            allow_select_none=True,
+            searchable=True,
+            label="Second industry",
+            full_width=True,
+        ),
+        states=mo.ui.multiselect(
+            options=state_options,
+            label="Shared borrower state (leave empty for all states)",
+            full_width=True,
+        ),
+        minimum=mo.ui.number(
+            start=0,
+            step=0.001,
+            value=min_amount_thousands,
+            label="Shared minimum loan amount (thousands of $)",
+            full_width=True,
+        ),
+        maximum=mo.ui.number(
+            start=0,
+            step=0.001,
+            value=max_amount_thousands,
+            label="Shared maximum loan amount (thousands of $)",
+            full_width=True,
+        ),
     )
-    compare_industry_two = mo.ui.dropdown(
-        options=industry_options,
-        value=None,
-        allow_select_none=True,
-        searchable=True,
-        label="Second industry",
-        full_width=True,
+    compare_form = compare_fields.form(
+        submit_button_label="Compare industries",
     )
-    compare_states = mo.ui.multiselect(
-        options=state_options,
-        label="Shared borrower state (leave empty for all states)",
-        full_width=True,
-    )
-    compare_min_thousands = mo.ui.number(
-        start=0,
-        step=0.001,
-        value=min_amount_thousands,
-        label="Shared minimum loan amount (thousands of $)",
-        full_width=True,
-    )
-    compare_max_thousands = mo.ui.number(
-        start=0,
-        step=0.001,
-        value=max_amount_thousands,
-        label="Shared maximum loan amount (thousands of $)",
-        full_width=True,
-    )
-    mo.vstack(
-        [
-            mo.hstack([compare_industry_one, compare_industry_two]),
-            compare_states,
-            mo.hstack([compare_min_thousands, compare_max_thousands]),
-        ]
-    )
-    return (
-        compare_industry_one,
-        compare_industry_two,
-        compare_max_thousands,
-        compare_min_thousands,
-        compare_states,
-    )
+    compare_form
+    return (compare_form,)
 
 
 @app.cell
-def _(
-    compare_industry_one,
-    compare_industry_two,
-    compare_max_thousands,
-    compare_min_thousands,
-    compare_states,
-    mo,
-):
-    compare_amounts_valid = (
-        compare_min_thousands.value is not None
-        and compare_max_thousands.value is not None
-        and compare_min_thousands.value <= compare_max_thousands.value
-    )
-    compare_ready = (
-        compare_industry_one.value is not None
-        and compare_industry_two.value is not None
-        and compare_industry_one.value != compare_industry_two.value
-        and compare_amounts_valid
-    )
-
-    if compare_industry_one.value is None or compare_industry_two.value is None:
+def _(compare_form, mo):
+    submitted = compare_form.value
+    if submitted is None:
+        compare_values = None
+        compare_amounts_valid = False
+        compare_ready = False
         compare_message = mo.callout(
-            "Choose two industries to see their comparison.",
+            "Choose two industries you are considering, then click “Compare industries.”",
             kind="neutral",
         )
-    elif compare_industry_one.value == compare_industry_two.value:
-        compare_message = mo.callout(
-            "Choose two different industries; the same industry cannot be compared against itself.",
-            kind="warn",
-        )
-    elif not compare_amounts_valid:
-        compare_message = mo.callout(
-            "The minimum loan amount must not be greater than the maximum.",
-            kind="danger",
-        )
     else:
-        compare_message = None
+        compare_values = {
+            "industry_one": submitted["industry_one"],
+            "industry_two": submitted["industry_two"],
+            "states": list(submitted["states"]),
+            "minimum": submitted["minimum"],
+            "maximum": submitted["maximum"],
+        }
+        compare_amounts_valid = (
+            compare_values["minimum"] is not None
+            and compare_values["maximum"] is not None
+            and compare_values["minimum"] <= compare_values["maximum"]
+        )
+
+        if compare_values["industry_one"] is None or compare_values["industry_two"] is None:
+            compare_ready = False
+            compare_message = mo.callout(
+                "Choose two industries before comparing.",
+                kind="warn",
+            )
+        elif compare_values["industry_one"] == compare_values["industry_two"]:
+            compare_ready = False
+            compare_message = mo.callout(
+                "Choose two different industries; the same industry cannot be compared against itself.",
+                kind="warn",
+            )
+        elif not compare_amounts_valid:
+            compare_ready = False
+            compare_message = mo.callout(
+                "The minimum loan amount must not be greater than the maximum.",
+                kind="danger",
+            )
+        else:
+            compare_ready = True
+            compare_message = None
 
     compare_message
-    return compare_ready,
+    return compare_amounts_valid, compare_message, compare_ready, compare_values
 
 
 @app.cell
 def _(
-    compare_industry_one,
-    compare_industry_two,
-    compare_max_thousands,
-    compare_min_thousands,
+    compare_values,
     compare_ready,
-    compare_states,
     compare_industry,
     con,
 ):
     if compare_ready:
         compare_one_result = compare_industry(
             con,
-            compare_industry_one.value,
-            list(compare_states.value),
-            compare_min_thousands.value * 1000,
-            compare_max_thousands.value * 1000,
+            compare_values["industry_one"],
+            compare_values["states"],
+            compare_values["minimum"] * 1000,
+            compare_values["maximum"] * 1000,
         )
         compare_two_result = compare_industry(
             con,
-            compare_industry_two.value,
-            list(compare_states.value),
-            compare_min_thousands.value * 1000,
-            compare_max_thousands.value * 1000,
+            compare_values["industry_two"],
+            compare_values["states"],
+            compare_values["minimum"] * 1000,
+            compare_values["maximum"] * 1000,
         )
     else:
         compare_one_result = None
@@ -734,11 +755,10 @@ def _(
 
 @app.cell
 def _(
-    compare_industry_one,
-    compare_industry_two,
     compare_one_result,
     compare_two_result,
     compare_status_labels,
+    compare_values,
     industry_options,
     mo,
 ):
@@ -816,8 +836,8 @@ def _(
 
             return mo.vstack(panel_items)
 
-        compare_one_label = compare_card_labels[compare_industry_one.value]
-        compare_two_label = compare_card_labels[compare_industry_two.value]
+        compare_one_label = compare_card_labels[compare_values["industry_one"]]
+        compare_two_label = compare_card_labels[compare_values["industry_two"]]
         compare_cards = mo.hstack(
             [
                 industry_card(compare_one_label, compare_one_result),
@@ -858,11 +878,11 @@ def _(
 @app.cell
 def _(
     alt,
-    compare_industry_one,
-    compare_industry_two,
     compare_one_result,
     compare_two_result,
+    compare_values,
     industry_options,
+    mo,
     pl,
 ):
     if compare_one_result is not None and compare_two_result is not None:
@@ -873,8 +893,8 @@ def _(
         compare_chart_data = pl.DataFrame(
             {
                 "Industry": [
-                    compare_chart_labels[compare_industry_one.value],
-                    compare_chart_labels[compare_industry_two.value],
+                    compare_chart_labels[compare_values["industry_one"]],
+                    compare_chart_labels[compare_values["industry_two"]],
                 ],
                 "Loan count": [
                     compare_one_result["loan_count"],
@@ -908,7 +928,19 @@ def _(
         )
     else:
         compare_chart = None
-    compare_chart
+    if compare_chart is not None:
+        comparison_takeaway = mo.vstack(
+            [
+                compare_chart,
+                mo.callout(
+                    "Small samples can be misleading. Loan counts reflect recorded SBA lending activity, not approval rates or industry attractiveness.",
+                    kind="neutral",
+                ),
+            ]
+        )
+    else:
+        comparison_takeaway = None
+    comparison_takeaway
     return
 
 
