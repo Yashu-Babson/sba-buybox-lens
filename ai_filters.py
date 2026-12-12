@@ -93,6 +93,9 @@ def suggest_filters(
                         "Return only a JSON object with naics_codes (array of NAICS code strings), "
                         "state (two-letter US postal abbreviation or null), min_loan_amount "
                         "(number of dollars or null), and max_loan_amount (number of dollars or null). "
+                        "A phrase such as 'no higher than', 'up to', or 'at most' "
+                        "sets max_loan_amount to the stated amount as an inclusive upper bound; "
+                        "use null for min_loan_amount if no lower bound is stated. "
                         "Use the user's stated amount bounds when given. For a single approximate "
                         "amount, suggest a reasonable lower and upper range around it. If an amount "
                         "is not mentioned, use null for both amounts. Do not invent a location; use "
@@ -159,13 +162,28 @@ def suggest_filters(
         pass
     elif (
         isinstance(min_amount, bool)
-        or not isinstance(min_amount, (int, float))
+        or (
+            min_amount is not None
+            and not isinstance(min_amount, (int, float))
+        )
         or isinstance(max_amount, bool)
-        or not isinstance(max_amount, (int, float))
-        or not math.isfinite(min_amount)
-        or not math.isfinite(max_amount)
-        or min_amount < 0
-        or max_amount < min_amount
+        or (
+            max_amount is not None
+            and not isinstance(max_amount, (int, float))
+        )
+        or (
+            min_amount is not None
+            and (not math.isfinite(min_amount) or min_amount < 0)
+        )
+        or (
+            max_amount is not None
+            and (not math.isfinite(max_amount) or max_amount < 0)
+        )
+        or (
+            min_amount is not None
+            and max_amount is not None
+            and max_amount < min_amount
+        )
     ):
         raise ValueError("The AI returned an invalid loan amount range.")
 

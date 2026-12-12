@@ -47,6 +47,40 @@ class SuggestFiltersTests(unittest.TestCase):
         response.raise_for_status.assert_called_once()
 
     @patch("ai_filters.requests.post")
+    def test_suggest_filters_accepts_inclusive_one_sided_upper_bound(self, post):
+        response = Mock()
+        response.json.return_value = {
+            "choices": [
+                {
+                    "message": {
+                        "content": (
+                            '{"naics_codes":["561730"],"state":"MA",'
+                            '"min_loan_amount":null,"max_loan_amount":1000000}'
+                        )
+                    }
+                }
+            ]
+        }
+        post.return_value = response
+
+        result = suggest_filters(
+            "Landscaping services business in Massachusetts seeking an SBA loan "
+            "no higher than $1M",
+            "test-key",
+            ["561730"],
+            ["MA", "CA"],
+        )
+
+        self.assertEqual(result["naics_codes"], ["561730"])
+        self.assertEqual(result["state"], "MA")
+        self.assertIsNone(result["min_loan_amount"])
+        self.assertEqual(result["max_loan_amount"], 1_000_000)
+        system_prompt = post.call_args.kwargs["json"]["messages"][0]["content"]
+        self.assertIn("no higher than", system_prompt)
+        self.assertIn("inclusive upper bound", system_prompt)
+        self.assertIn("null for min_loan_amount", system_prompt)
+
+    @patch("ai_filters.requests.post")
     def test_suggest_filters_rejects_invalid_amount_range(self, post):
         response = Mock()
         response.json.return_value = {

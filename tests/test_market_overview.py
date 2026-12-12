@@ -430,6 +430,49 @@ class MarketOverviewTests(unittest.TestCase):
                 self.assertTrue(definitions["search_draft_changed"]())
                 definitions["suggestion_executor"].shutdown(wait=True)
 
+    def test_one_sided_ai_upper_bound_populates_supported_thousands_input(self):
+        _, definitions = app.run()
+        suggestion = {
+            "naics_codes": [561730],
+            "state": "MA",
+            "min_loan_amount": None,
+            "max_loan_amount": 1_000_000,
+            "invalid_naics_codes": [],
+            "invalid_state": None,
+        }
+
+        definitions["apply_ai_suggestion_to_draft"](suggestion)
+
+        self.assertEqual(definitions["search_industries"](), [561730])
+        self.assertEqual(definitions["search_states"](), ["MA"])
+        self.assertEqual(
+            definitions["search_minimum"](),
+            definitions["min_amount_thousands"],
+        )
+        self.assertEqual(definitions["search_maximum"](), 1_000)
+        definitions["search_button"]._update(1)
+        self.assertEqual(
+            definitions["search_request"]()["maximum"],
+            1_000,
+        )
+
+    def test_ai_failure_guidance_is_explicit_and_details_are_collapsed(self):
+        _, definitions = app.run()
+        status = definitions["suggestion_failure_status"](
+            "The AI returned an invalid loan amount range."
+        )
+
+        self.assertIn(
+            "We couldn’t create suggested filters. Your existing filters are "
+            "unchanged. Try again or choose filters manually.",
+            status.text,
+        )
+        technical_details = status._live_children[1]
+        self.assertIn(
+            "The AI returned an invalid loan amount range.",
+            technical_details.text,
+        )
+
     def test_shared_editor_supports_manual_search_without_ai(self):
         _, definitions = app.run()
         first_label, first_code = next(iter(definitions["industry_options"].items()))
