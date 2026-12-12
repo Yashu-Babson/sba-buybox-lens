@@ -6,7 +6,7 @@ Who will use it: A searcher who wants to buy a small business and is drafting a 
 
 What they type: One sentence describing their target industry, location, and desired SBA loan amount, for example “HVAC or plumbing services in Massachusetts, seeking an SBA loan around $3M.”
 
-What they see: The app's interpretation of their sentence, as filters they can adjust, and then the results: number of loans, typical loan size, most active lenders, recorded loan statuses, with any charge-off share clearly defined by approval year, plus one chart.
+What they see: Before entering filters, a market overview using the existing SBA database: summary lending metrics, industry rankings by loan count or total approved dollars, loan-size distribution, and lender rankings. They can then review the app's interpretation of their target sentence as adjustable filters and see the matching results: number of loans, typical loan size, most active lenders, recorded loan statuses, with any charge-off share clearly defined by approval year, plus one chart.
 
 The real data: The SBA 7(a) FOIA file covering FY2020 to the present, published at https://data.sba.gov/dataset/7a-504-foia. My Python script will download and clean the data, keep the columns needed, and load it into a DuckDB database file at db/database.duckdb. I will use the accompanying data dictionary to confirm field definitions and record the downloaded snapshot date.
 

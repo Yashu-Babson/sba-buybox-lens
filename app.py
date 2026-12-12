@@ -26,6 +26,7 @@ def _():
         suggest_filters,
         thousands_to_dollars,
     )
+    from selection_controls import multi_choice_control
 
     load_dotenv()
     openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
@@ -44,6 +45,7 @@ def _():
         requests,
         suggest_filters,
         thousands_to_dollars,
+        multi_choice_control,
     )
 
 
@@ -145,7 +147,37 @@ def _(duckdb):
 
 
 @app.cell
-def _(ai_request_form, mo, openrouter_api_key, requests, state_options, suggest_filters, industry_options):
+def _(mo):
+    manual_industries, set_manual_industries = mo.state(
+        [], allow_self_loops=True
+    )
+    manual_states, set_manual_states = mo.state([], allow_self_loops=True)
+    ai_industries, set_ai_industries = mo.state([], allow_self_loops=True)
+    ai_states, set_ai_states = mo.state([], allow_self_loops=True)
+    return (
+        ai_industries,
+        ai_states,
+        set_ai_industries,
+        set_ai_states,
+        manual_industries,
+        manual_states,
+        set_manual_industries,
+        set_manual_states,
+    )
+
+
+@app.cell
+def _(
+    ai_request_form,
+    mo,
+    openrouter_api_key,
+    requests,
+    set_ai_industries,
+    set_ai_states,
+    state_options,
+    suggest_filters,
+    industry_options,
+):
     ai_suggestion = None
     ai_error = None
 
@@ -167,6 +199,11 @@ def _(ai_request_form, mo, openrouter_api_key, requests, state_options, suggest_
                     industry_codes,
                     state_options,
                 )
+                set_ai_industries(list(ai_suggestion["naics_codes"]))
+                suggested_states = []
+                if ai_suggestion["state"] is not None:
+                    suggested_states.append(ai_suggestion["state"])
+                set_ai_states(suggested_states)
             except requests.RequestException as error:
                 ai_error = openrouter_error_message(error)
             except ValueError as error:
@@ -216,8 +253,12 @@ def _(
     industry_options,
     max_amount_thousands,
     min_amount_thousands,
+    ai_industries,
+    ai_states,
     mo,
     set_search_request,
+    set_ai_industries,
+    set_ai_states,
     state_options,
 ):
     if ai_suggestion is not None:
@@ -229,73 +270,71 @@ def _(
         if proposed_max_thousands is None:
             proposed_max_thousands = max_amount_thousands
 
-        def apply_ai_filters(value):
-            selected_states = []
-            if value["state"] is not None:
-                selected_states.append(value["state"])
+        ai_minimum_filter = mo.ui.number(
+            start=0,
+            step=0.001,
+            value=proposed_min_thousands,
+            label="Minimum loan amount (thousands of $)",
+            full_width=True,
+        )
+        ai_maximum_filter = mo.ui.number(
+            start=0,
+            step=0.001,
+            value=proposed_max_thousands,
+            label="Maximum loan amount (thousands of $)",
+            full_width=True,
+        )
+
+        def apply_ai_filters(_):
             set_search_request(
                 {
-                    "industries": list(value["industries"]),
-                    "states": selected_states,
-                    "minimum": value["minimum"],
-                    "maximum": value["maximum"],
+                    "industries": list(ai_industries()),
+                    "states": list(ai_states()),
+                    "minimum": ai_minimum_filter.value,
+                    "maximum": ai_maximum_filter.value,
                 }
             )
 
-        ai_review_fields = mo.md(
-            """
-            {industries}
-
-            {state}
-
-            {minimum}
-
-            {maximum}
-            """
-        ).batch(
-            industries=mo.ui.multiselect(
-                options=industry_options,
-                value=ai_suggestion["naics_codes"],
-                label="Suggested industries (NAICS)",
-                full_width=True,
-            ),
-            state=mo.ui.dropdown(
-                options=state_options,
-                value=ai_suggestion["state"],
-                allow_select_none=True,
-                label="Suggested borrower state",
-                full_width=True,
-            ),
-            minimum=mo.ui.number(
-                start=0,
-                step=0.001,
-                value=proposed_min_thousands,
-                label="Minimum loan amount (thousands of $)",
-                full_width=True,
-            ),
-            maximum=mo.ui.number(
-                start=0,
-                step=0.001,
-                value=proposed_max_thousands,
-                label="Maximum loan amount (thousands of $)",
-                full_width=True,
-            ),
+        ai_industry_control = multi_choice_control(
+            mo,
+            industry_options,
+            ai_industries,
+            set_ai_industries,
+            "industry",
+            "Selected industries",
         )
-        ai_review_form = ai_review_fields.form(
-            submit_button_label="Apply filters and search",
-            on_change=apply_ai_filters,
+        ai_state_control = multi_choice_control(
+            mo,
+            state_options,
+            ai_states,
+            set_ai_states,
+            "borrower state",
+            "Selected borrower states",
+        )
+        ai_review_fields = mo.vstack(
+            [
+                ai_industry_control,
+                ai_state_control,
+                ai_minimum_filter,
+                ai_maximum_filter,
+            ]
+        )
+        ai_apply_button = mo.ui.button(
+            on_click=apply_ai_filters,
+            label="Apply filters and search",
+            kind="success",
+            full_width=True,
+        )
+        ai_review_display = mo.vstack(
+            [ai_review_fields, ai_apply_button]
         )
     else:
-        ai_review_form = None
-    return (ai_review_form,)
+        ai_review_display = None
+    return (ai_review_display,)
 
 
 @app.cell
-def _(ai_review_form):
-    if ai_review_form is not None:
-        ai_review_display = ai_review_form
-    else:
-        ai_review_display = None
+def _(ai_review_display):
     ai_review_display
     return
 
@@ -313,61 +352,71 @@ def _(
     industry_options,
     max_amount_thousands,
     min_amount_thousands,
+    manual_industries,
+    manual_states,
+    multi_choice_control,
     mo,
     set_search_request,
+    set_manual_industries,
+    set_manual_states,
     state_options,
 ):
-    def submit_manual_search(values):
+    minimum_filter = mo.ui.number(
+        start=0,
+        step=0.001,
+        value=min_amount_thousands,
+        label="Minimum loan amount (thousands of $)",
+        full_width=True,
+    )
+    maximum_filter = mo.ui.number(
+        start=0,
+        step=0.001,
+        value=max_amount_thousands,
+        label="Maximum loan amount (thousands of $)",
+        full_width=True,
+    )
+
+    def submit_manual_search(_):
         set_search_request(
             {
-                "industries": list(values["industries"]),
-                "states": list(values["states"]),
-                "minimum": values["minimum"],
-                "maximum": values["maximum"],
+                "industries": list(manual_industries()),
+                "states": list(manual_states()),
+                "minimum": minimum_filter.value,
+                "maximum": maximum_filter.value,
             }
         )
 
-    manual_filter_fields = mo.md(
-        """
-        {industries}
-
-        {states}
-
-        {minimum}
-
-        {maximum}
-        """
-    ).batch(
-        industries=mo.ui.multiselect(
-            options=industry_options,
-            label="Industry (NAICS)",
-            full_width=True,
-        ),
-        states=mo.ui.multiselect(
-            options=state_options,
-            label="Borrower state",
-            full_width=True,
-        ),
-        minimum=mo.ui.number(
-            start=0,
-            step=0.001,
-            value=min_amount_thousands,
-            label="Minimum loan amount (thousands of $)",
-            full_width=True,
-        ),
-        maximum=mo.ui.number(
-            start=0,
-            step=0.001,
-            value=max_amount_thousands,
-            label="Maximum loan amount (thousands of $)",
-            full_width=True,
-        ),
+    industry_control = multi_choice_control(
+        mo,
+        industry_options,
+        manual_industries,
+        set_manual_industries,
+        "industry",
+        "Selected industries",
     )
-    manual_search_form = manual_filter_fields.form(
-        submit_button_label="Search",
-        on_change=submit_manual_search,
+    state_control = multi_choice_control(
+        mo,
+        state_options,
+        manual_states,
+        set_manual_states,
+        "borrower state",
+        "Selected borrower states",
     )
-    manual_search_form
+    manual_filter_fields = mo.vstack(
+        [
+            industry_control,
+            state_control,
+            minimum_filter,
+            maximum_filter,
+        ]
+    )
+    manual_search_button = mo.ui.button(
+        on_click=submit_manual_search,
+        label="Search",
+        kind="success",
+        full_width=True,
+    )
+    mo.vstack([manual_filter_fields, manual_search_button])
     return
 
 
@@ -617,66 +666,103 @@ def _(mo):
 
 
 @app.cell
-def _(industry_options, max_amount_thousands, min_amount_thousands, mo, state_options):
-    compare_fields = mo.md(
-        """
-        {industry_one}
-
-        {industry_two}
-
-        {states}
-
-        {minimum}
-
-        {maximum}
-        """
-    ).batch(
-        industry_one=mo.ui.dropdown(
-            options=industry_options,
-            value=None,
-            allow_select_none=True,
-            searchable=True,
-            label="First industry",
-            full_width=True,
-        ),
-        industry_two=mo.ui.dropdown(
-            options=industry_options,
-            value=None,
-            allow_select_none=True,
-            searchable=True,
-            label="Second industry",
-            full_width=True,
-        ),
-        states=mo.ui.multiselect(
-            options=state_options,
-            label="Shared borrower state (leave empty for all states)",
-            full_width=True,
-        ),
-        minimum=mo.ui.number(
-            start=0,
-            step=0.001,
-            value=min_amount_thousands,
-            label="Shared minimum loan amount (thousands of $)",
-            full_width=True,
-        ),
-        maximum=mo.ui.number(
-            start=0,
-            step=0.001,
-            value=max_amount_thousands,
-            label="Shared maximum loan amount (thousands of $)",
-            full_width=True,
-        ),
+def _(mo):
+    compare_submission, set_compare_submission = mo.state(None)
+    compare_states, set_compare_states = mo.state(
+        [], allow_self_loops=True
     )
-    compare_form = compare_fields.form(
-        submit_button_label="Compare industries",
+    return (
+        compare_states,
+        compare_submission,
+        set_compare_states,
+        set_compare_submission,
     )
-    compare_form
-    return (compare_form,)
 
 
 @app.cell
-def _(compare_form, mo):
-    submitted = compare_form.value
+def _(
+    industry_options,
+    max_amount_thousands,
+    min_amount_thousands,
+    compare_states,
+    multi_choice_control,
+    mo,
+    set_compare_states,
+    set_compare_submission,
+    state_options,
+):
+    compare_industry_one = mo.ui.dropdown(
+        options=industry_options,
+        value=None,
+        allow_select_none=True,
+        searchable=True,
+        label="First industry",
+        full_width=True,
+    )
+    compare_industry_two = mo.ui.dropdown(
+        options=industry_options,
+        value=None,
+        allow_select_none=True,
+        searchable=True,
+        label="Second industry",
+        full_width=True,
+    )
+    compare_state_control = multi_choice_control(
+        mo,
+        state_options,
+        compare_states,
+        set_compare_states,
+        "borrower state",
+        "Selected shared borrower states",
+    )
+    compare_minimum = mo.ui.number(
+        start=0,
+        step=0.001,
+        value=min_amount_thousands,
+        label="Shared minimum loan amount (thousands of $)",
+        full_width=True,
+    )
+    compare_maximum = mo.ui.number(
+        start=0,
+        step=0.001,
+        value=max_amount_thousands,
+        label="Shared maximum loan amount (thousands of $)",
+        full_width=True,
+    )
+
+    def submit_comparison(_):
+        set_compare_submission(
+            {
+                "industry_one": compare_industry_one.value,
+                "industry_two": compare_industry_two.value,
+                "states": list(compare_states()),
+                "minimum": compare_minimum.value,
+                "maximum": compare_maximum.value,
+            }
+        )
+
+    compare_fields = mo.vstack(
+        [
+            compare_industry_one,
+            compare_industry_two,
+            compare_state_control,
+            compare_minimum,
+            compare_maximum,
+        ]
+    )
+    compare_button = mo.ui.button(
+        on_click=submit_comparison,
+        label="Compare industries",
+        kind="success",
+        full_width=True,
+    )
+    mo.vstack([compare_fields, compare_button])
+    return
+
+
+@app.cell
+def _(compare_submission, mo):
+    submitted = compare_submission()
     if submitted is None:
         compare_values = None
         compare_amounts_valid = False
