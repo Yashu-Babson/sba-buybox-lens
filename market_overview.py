@@ -7,6 +7,16 @@ from typing import Any
 DATA_SNAPSHOT_DATE = date(2026, 9, 30)
 RANKING_METRICS = ("Loan count", "Total approved dollars")
 RANKING_LIMITS = {"Top 10": 10, "Top 20": 20}
+LOAN_SIZE_BAND_CASE = """
+    CASE
+        WHEN GrossApproval < 150000 THEN 'Under $150,000'
+        WHEN GrossApproval < 350000 THEN '$150,000 to under $350,000'
+        WHEN GrossApproval < 750000 THEN '$350,000 to under $750,000'
+        WHEN GrossApproval < 1500000 THEN '$750,000 to under $1,500,000'
+        WHEN GrossApproval < 3000000 THEN '$1,500,000 to under $3,000,000'
+        ELSE '$3,000,000 and over'
+    END
+"""
 
 
 def validate_filters(filters: dict[str, Any]) -> str | None:
@@ -163,14 +173,7 @@ def fetch_loan_size_distribution(con: Any, filters: dict[str, Any]) -> Any:
     return con.execute(
         f"""
         SELECT
-            CASE
-                WHEN GrossApproval < 150000 THEN 'Under $150,000'
-                WHEN GrossApproval < 350000 THEN '$150,000 to under $350,000'
-                WHEN GrossApproval < 750000 THEN '$350,000 to under $750,000'
-                WHEN GrossApproval < 1500000 THEN '$750,000 to under $1,500,000'
-                WHEN GrossApproval < 3000000 THEN '$1,500,000 to under $3,000,000'
-                ELSE '$3,000,000 and over'
-            END AS "Approved loan amount band",
+            {LOAN_SIZE_BAND_CASE} AS "Approved loan amount band",
             COUNT(*) AS "Loan count",
             CAST(ROUND(SUM(GrossApproval)) AS BIGINT) AS "Total approved dollars"
         FROM loans

@@ -19,6 +19,10 @@ def _():
         STATUS_LABELS as compare_status_labels,
         compare_industries,
     )
+    from lender_exploration import (
+        fetch_lender_options,
+        fetch_lender_profile,
+    )
 
     from ai_filters import (
         OPENROUTER_MODEL,
@@ -50,6 +54,8 @@ def _():
         alt,
         compare_industry,
         compare_status_labels,
+        fetch_lender_options,
+        fetch_lender_profile,
         dollars_to_thousands,
         duckdb,
         mo,
@@ -820,6 +826,9 @@ def _(mo):
 def _(mo):
     search_request, set_search_request = mo.state(None)
     search_draft_changed, set_search_draft_changed = mo.state(False)
+    selected_lender, set_selected_lender = mo.state(
+        None, allow_self_loops=True
+    )
     ai_description, set_ai_description = mo.state(
         "", allow_self_loops=True
     )
@@ -835,12 +844,14 @@ def _(mo):
         ai_proposal,
         search_draft_changed,
         search_request,
+        selected_lender,
         set_ai_error_message,
         set_ai_description,
         set_ai_job,
         set_ai_proposal,
         set_search_draft_changed,
         set_search_request,
+        set_selected_lender,
     )
 
 
@@ -1052,6 +1063,20 @@ def _(
             )
         return "Your suggested filters are ready. Your search hasn’t run yet."
 
+    def suggestion_failure_status(error_message):
+        return mo.vstack(
+            [
+                mo.callout(
+                    "We couldn’t create suggested filters. Your existing filters "
+                    "are unchanged. Try again or choose filters manually.",
+                    kind="danger",
+                ),
+                mo.accordion(
+                    {"Technical details": mo.md(error_message)}
+                ),
+            ]
+        )
+
     def apply_ai_suggestion_to_draft(suggestion):
         suggested_states = []
         if suggestion["state"] is not None:
@@ -1096,7 +1121,7 @@ def _(
     if ai_job() is not None:
         ai_status = mo.callout("Generating suggestions…", kind="info")
     elif ai_error_message() is not None:
-        ai_status = mo.callout(ai_error_message(), kind="danger")
+        ai_status = suggestion_failure_status(ai_error_message())
     elif ai_suggestion is not None:
         warnings = []
         _status_kind = "success"
@@ -1155,6 +1180,7 @@ def _(
         ai_suggestion,
         apply_ai_suggestion_to_draft,
         proposal_is_stale,
+        suggestion_failure_status,
         suggestion_search_status,
     )
 
@@ -1181,6 +1207,7 @@ def _(
     set_search_minimum,
     set_search_states,
     set_search_state_selector,
+    set_selected_lender,
     multi_choice_control,
     state_options,
 ):
@@ -1228,6 +1255,7 @@ def _(
                 "maximum": search_maximum(),
             }
         )
+        set_selected_lender(None)
         set_search_draft_changed(False)
 
     industry_control = multi_choice_control(
@@ -1609,6 +1637,443 @@ def _(alt, match_count, mo, search_submitted, top_lenders):
     )
     chart
     return
+
+
+@app.cell
+def _(
+    alt,
+    compare_status_labels,
+    con,
+    fetch_lender_options,
+    fetch_lender_profile,
+    high_amount,
+    industry_options,
+    low_amount,
+    match_count,
+    mo,
+    pl,
+    search_submitted,
+    amount_valid,
+    selected_codes,
+    selected_lender,
+    selected_states,
+    set_selected_lender,
+):
+    lender_filter_snapshot = {
+        "industries": list(selected_codes),
+        "states": list(selected_states),
+        "minimum": low_amount,
+        "maximum": high_amount,
+    }
+    if search_submitted and amount_valid:
+        lender_options_result = fetch_lender_options(con, lender_filter_snapshot)
+        lender_options_data = lender_options_result["lenders"]
+    else:
+        lender_options_data = pl.DataFrame(
+            schema={"Lender": pl.String, "Loan count": pl.Int64}
+        )
+
+    lender_dropdown_options = {}
+    for _lender_name in lender_options_data["Lender"].to_list():
+        _label = _lender_name
+        if not _label:
+            _label = "(blank BankName source value)"
+        lender_dropdown_options[_label] = _lender_name
+
+    lender_selector = mo.ui.dropdown(
+        options=lender_dropdown_options,
+        value=selected_lender(),
+        allow_select_none=True,
+        searchable=True,
+        label="Search lenders in this submitted segment",
+        full_width=True,
+        on_change=set_selected_lender,
+    )
+    lender_profile = None
+    lender_profile_items = [
+        mo.md("### Explore a lender"),
+        mo.md(
+            "Choose from every lender with matching loans in the submitted "
+            "segment. Exact source BankName values are kept separate."
+        ),
+        lender_selector,
+    ]
+
+    if not search_submitted:
+        lender_profile_items.append(
+            mo.md("Submit a search to see lenders with matching loans.")
+        )
+    elif not amount_valid:
+        lender_profile_items.append(
+            mo.md("Submit a valid loan range before exploring a lender.")
+        )
+    elif match_count == 0:
+        lender_profile_items.append(
+            mo.md("No lenders have matching loans in this segment.")
+        )
+    elif lender_options_data.is_empty():
+        lender_profile_items.append(
+            mo.md("No lender names are available for the matching loans.")
+        )
+    elif selected_lender() is None:
+        lender_profile_items.append(
+            mo.md("Select a lender above to view its profile.")
+        )
+    else:
+        selected_lender_name = selected_lender()
+        lender_profile = fetch_lender_profile(
+            con, lender_filter_snapshot, selected_lender_name
+        )
+        _profile_summary = lender_profile["summary"]
+        _profile_industry_labels = {}
+        for _label, _code in industry_options.items():
+            _profile_industry_labels[_code] = _label
+        _industries_text = ", ".join(
+            [
+                _profile_industry_labels.get(_code, str(_code))
+                for _code in selected_codes
+            ]
+        )
+        if not _industries_text:
+            _industries_text = "All industries"
+        _states_text = ", ".join(selected_states)
+        if not _states_text:
+            _states_text = "All borrower states"
+        _scope_text = (
+            f"{_industries_text}; {_states_text}; "
+            f"\\${low_amount:,.0f}–\\${high_amount:,.0f}"
+        )
+
+        def _exact_dollars(_value):
+            if _value is None:
+                return "Not available"
+            return f"${_value:,.0f}"
+
+        _share_text = "Not available"
+        if _profile_summary["segment_share"] is not None:
+            _share_percentage = _profile_summary["segment_share"] * 100
+            if 0 < _share_percentage < 0.01:
+                _share_text = "<0.01%"
+            else:
+                _share_text = f"{_share_percentage:.2f}%"
+        lender_profile_items.extend(
+            [
+                mo.md(
+                    f"""
+                    ### {selected_lender_name}
+
+                    **Applied segment:** {_scope_text}.<br>
+                    This profile shows this lender’s recorded activity within your search.
+                    """
+                ),
+                mo.Html(
+                    f"""
+                    <section aria-label="Lender summary" style="display:grid;
+                      grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0.8rem">
+                      <article class="sba-stat-card"><p>Loans</p><strong>{_profile_summary["loan_count"]:,}</strong></article>
+                      <article class="sba-stat-card"><p>Total approved dollars</p><strong>{_exact_dollars(_profile_summary["total_approved_dollars"])}</strong></article>
+                      <article class="sba-stat-card"><p>Median approved loan</p><strong>{_exact_dollars(_profile_summary["median_approved_loan"])}</strong></article>
+                      <article class="sba-stat-card"><p>Share of matching segment loans</p><strong>{_share_text}</strong></article>
+                    </section>
+                    """
+                ),
+                mo.md(
+                    f"Share denominator: all **{_profile_summary['segment_loan_count']:,}** "
+                    "matching segment loans, including records without a BankName."
+                ),
+            ]
+        )
+        if _profile_summary["loan_count"] < 5:
+            lender_profile_items.append(
+                mo.callout(
+                    f"Small sample: this profile includes only "
+                    f"{_profile_summary['loan_count']:,} matching "
+                    f"{'loan' if _profile_summary['loan_count'] == 1 else 'loans'}.",
+                    kind="warn",
+                )
+            )
+        if (
+            _profile_summary["total_approved_dollars"] is None
+            or _profile_summary["median_approved_loan"] is None
+        ):
+            lender_profile_items.append(
+                mo.md(
+                    "Some dollar figures are not available because matching "
+                    "source records are missing approved amounts."
+                )
+            )
+
+        _industry_chart_rows = []
+        _industry_table_rows = []
+        for _row in lender_profile["industry_rankings"].iter_rows(named=True):
+            _code = _row["NAICS code"]
+            _industry_name = _row["Industry"]
+            _industry_chart_rows.append(
+                {
+                    "Industry": f"{_industry_name} ({_code})",
+                    "NAICS code": _code,
+                    "Loan count": _row["Loan count"],
+                    "Total approved dollars": _row["Total approved dollars"],
+                }
+            )
+            _industry_table_rows.append(
+                {
+                    "Industry": _industry_name,
+                    "NAICS code": _code,
+                    "Loan count": f'{_row["Loan count"]:,}',
+                    "Total approved dollars": _exact_dollars(
+                        _row["Total approved dollars"]
+                    ),
+                }
+            )
+        if _industry_chart_rows:
+            _industry_chart = (
+                alt.Chart(pl.DataFrame(_industry_chart_rows))
+                .mark_bar(color="#12324a")
+                .encode(
+                    x=alt.X(
+                        "Loan count:Q",
+                        title="Number of loans",
+                        axis=alt.Axis(tickMinStep=1, format="d"),
+                    ),
+                    y=alt.Y("Industry:N", sort="-x", title=None),
+                    tooltip=[
+                        alt.Tooltip("Industry:N", title="Industry"),
+                        alt.Tooltip("NAICS code:N", title="NAICS code"),
+                        alt.Tooltip("Loan count:Q", title="Loan count", format=","),
+                        alt.Tooltip(
+                            "Total approved dollars:Q",
+                            title="Total approved dollars",
+                            format="$,.0f",
+                        ),
+                    ],
+                )
+                .properties(
+                    title="Top industries by loan count",
+                    width="container",
+                    height=max(180, len(_industry_chart_rows) * 28),
+                )
+            )
+            _industry_chart = _industry_chart.configure(
+                axis={"labelColor": "#344f5e", "labelFontSize": 12},
+                view={"stroke": None},
+            )
+        else:
+            _industry_chart = mo.md("No industry rows are available.")
+        _industry_panel = mo.vstack(
+            [
+                _industry_chart,
+                mo.accordion(
+                    {
+                        "**View exact industry values**": mo.ui.table(
+                            _industry_table_rows,
+                            selection=None,
+                            show_download=False,
+                        )
+                    }
+                ),
+            ]
+        )
+
+        _state_chart_rows = []
+        _state_table_rows = []
+        for _row in lender_profile["state_rankings"].iter_rows(named=True):
+            _state_chart_rows.append(
+                {
+                    "Borrower state": _row["Borrower state"],
+                    "Loan count": _row["Loan count"],
+                    "Total approved dollars": _row["Total approved dollars"],
+                }
+            )
+            _state_table_rows.append(
+                {
+                    "Borrower state": _row["Borrower state"],
+                    "Loan count": f'{_row["Loan count"]:,}',
+                    "Total approved dollars": _exact_dollars(
+                        _row["Total approved dollars"]
+                    ),
+                }
+            )
+        if _state_chart_rows:
+            _state_chart = (
+                alt.Chart(pl.DataFrame(_state_chart_rows))
+                .mark_bar(color="#087e8b")
+                .encode(
+                    x=alt.X(
+                        "Loan count:Q",
+                        title="Number of loans",
+                        axis=alt.Axis(tickMinStep=1, format="d"),
+                    ),
+                    y=alt.Y("Borrower state:N", sort="-x", title=None),
+                    tooltip=[
+                        alt.Tooltip("Borrower state:N", title="Borrower state"),
+                        alt.Tooltip("Loan count:Q", title="Loan count", format=","),
+                        alt.Tooltip(
+                            "Total approved dollars:Q",
+                            title="Total approved dollars",
+                            format="$,.0f",
+                        ),
+                    ],
+                )
+                .properties(
+                    title="Top borrower states by loan count",
+                    width="container",
+                    height=max(180, len(_state_chart_rows) * 28),
+                )
+            )
+            _state_chart = _state_chart.configure(
+                axis={"labelColor": "#344f5e", "labelFontSize": 12},
+                view={"stroke": None},
+            )
+        else:
+            _state_chart = mo.md("No borrower-state rows are available.")
+        _state_panel = mo.vstack(
+            [
+                _state_chart,
+                mo.accordion(
+                    {
+                        "**View exact borrower-state values**": mo.ui.table(
+                            _state_table_rows,
+                            selection=None,
+                            show_download=False,
+                        )
+                    }
+                ),
+            ]
+        )
+
+        _size_chart = (
+            alt.Chart(lender_profile["loan_size_distribution"])
+            .mark_bar(color="#087e8b")
+            .encode(
+                x=alt.X(
+                    "Loan count:Q",
+                    title="Number of loans",
+                    axis=alt.Axis(tickMinStep=1, format="d"),
+                ),
+                y=alt.Y(
+                    "Approved loan amount band:N",
+                    sort=[
+                        "Under $150,000",
+                        "$150,000 to under $350,000",
+                        "$350,000 to under $750,000",
+                        "$750,000 to under $1,500,000",
+                        "$1,500,000 to under $3,000,000",
+                        "$3,000,000 and over",
+                    ],
+                    title=None,
+                ),
+                tooltip=[
+                    alt.Tooltip(
+                        "Approved loan amount band:N",
+                        title="Approved loan amount band",
+                    ),
+                    alt.Tooltip("Loan count:Q", title="Loan count", format=","),
+                    alt.Tooltip(
+                        "Total approved dollars:Q",
+                        title="Total approved dollars",
+                        format="$,.0f",
+                    ),
+                ],
+            )
+            .properties(
+                title="Loan-size distribution",
+                width="container",
+                height=240,
+            )
+            .configure(
+                axis={"labelColor": "#344f5e", "labelFontSize": 12},
+                view={"stroke": None},
+            )
+        )
+        _size_table_rows = []
+        for _row in lender_profile["loan_size_distribution"].iter_rows(named=True):
+            _size_table_rows.append(
+                {
+                    "Approved loan amount band": _row[
+                        "Approved loan amount band"
+                    ],
+                    "Loan count": f'{_row["Loan count"]:,}',
+                    "Total approved dollars": _exact_dollars(
+                        _row["Total approved dollars"]
+                    ),
+                }
+            )
+        _size_panel = mo.vstack(
+            [
+                _size_chart
+                if _size_table_rows
+                else mo.md("No loan-size bands are available."),
+                mo.accordion(
+                    {
+                        "**View exact loan-size values**": mo.ui.table(
+                            _size_table_rows,
+                            selection=None,
+                            show_download=False,
+                        )
+                    }
+                ),
+            ]
+        )
+        lender_profile_items.append(
+            mo.ui.tabs(
+                {
+                    "Industries": _industry_panel,
+                    "Borrower states": _state_panel,
+                    "Loan sizes": _size_panel,
+                },
+                value="Industries",
+                label="Lender profile breakdown",
+            )
+        )
+
+        _status_labels = []
+        for _row in lender_profile["status_breakdown"].iter_rows(named=True):
+            _status_code = _row["Status code"]
+            if _status_code is None:
+                _status_label = "Missing status"
+                _display_code = "NULL"
+            else:
+                _status_label = compare_status_labels.get(
+                    _status_code, _status_code
+                )
+                _display_code = _status_code
+            _status_labels.append(
+                {
+                    "Recorded status": f"{_status_label} ({_display_code})",
+                    "Loan count": f'{_row["Loan count"]:,}',
+                }
+            )
+        lender_profile_items.extend(
+            [
+                mo.accordion(
+                    {
+                        "**View loan-status breakdown**": mo.ui.table(
+                            _status_labels,
+                            selection=None,
+                            show_download=False,
+                        )
+                    }
+                ),
+                mo.callout(
+                    "All recorded statuses are included. This profile describes "
+                    "lending activity; it does not establish approval odds or "
+                    "lender preference.",
+                    kind="neutral",
+                ),
+            ]
+        )
+
+    lender_exploration = mo.vstack(lender_profile_items, gap=0.5)
+    lender_exploration
+    return (
+        lender_dropdown_options,
+        lender_exploration,
+        lender_filter_snapshot,
+        lender_options_data,
+        lender_profile,
+        lender_selector,
+    )
 
 
 @app.cell
