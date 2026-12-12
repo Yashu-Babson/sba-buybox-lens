@@ -1,7 +1,7 @@
 import marimo
 
 __generated_with = "0.25.1"
-app = marimo.App(width="full")
+app = marimo.App(width="full", html_head_file="head.html")
 
 
 @app.cell
@@ -98,11 +98,6 @@ def _(mo):
         border-radius: 0.45rem; padding: 0.1rem 0.75rem; }
       marimo-accordion button { color: #12324a; font-weight: 700; width: 100%; }
       marimo-accordion button svg { color: #087e8b; }
-      marimo-tabs [role="tab"] { border-radius: 0.4rem 0.4rem 0 0; }
-      marimo-tabs [role="tab"][data-state="active"] {
-        background: #e4f2f3; border-bottom: 3px solid #087e8b;
-        color: #12324a; font-weight: 700;
-      }
       @media (max-width: 700px) {
         header[aria-label="SBA 7(a) Buybox Lens"] { padding-top: 3rem; }
         .sba-brand { font-size: 1.65rem; overflow-wrap: anywhere; }
@@ -523,6 +518,7 @@ def _(
     mo,
     overview_filter_context,
     overview_results,
+    pl,
     state_limit_input,
     state_metric_input,
 ):
@@ -562,7 +558,11 @@ def _(
     lender_rankings = overview_results["lender_rankings"]
     loan_size_distribution = overview_results["loan_size_distribution"]
     ranking_metrics = {
-        "Loan count": ("Loan count", "Number of loans", None),
+        "Loan count": (
+            "Loan count",
+            "Number of loans",
+            alt.Axis(format=",d", tickMinStep=1),
+        ),
         "Total approved dollars": (
             "Total approved dollars",
             "Approved dollars",
@@ -577,7 +577,14 @@ def _(
     lender_field, lender_axis_title, lender_axis = ranking_metrics[lender_metric]
 
     chart_style = {
-        "axis": {"labelColor": "#344f5e", "titleColor": "#12324a", "labelFontSize": 12},
+        "axis": {
+            "labelColor": "#344f5e",
+            "titleColor": "#12324a",
+            "labelFontSize": 12,
+            "grid": False,
+            "domainColor": "#c7d7dc",
+            "tickColor": "#c7d7dc",
+        },
         "view": {"stroke": None},
         "title": {"color": "#12324a", "fontSize": 16},
     }
@@ -599,23 +606,32 @@ def _(
         .mark_bar(color="#12324a")
         .encode(
             x=alt.X(f"{industry_field}:Q", title=industry_axis_title, axis=industry_axis),
-            y=alt.Y("Industry:N", sort="-x", title=None, axis=alt.Axis(labelLimit=420)),
+            y=alt.Y("Industry:N", sort="-x", title=None, axis=alt.Axis(labelLimit=520)),
             tooltip=industry_tooltips,
         )
         .properties(
             title=f"Industry ranking by {industry_metric.lower()}",
             width="container",
-            height=max(240, industry_rankings.height * 24),
+            height=max(160, min(560, industry_rankings.height * 30)),
             description="Horizontal bar chart of the top selected industry rankings.",
         )
         .configure(**chart_style)
     )
     industry_panel = mo.vstack(
         [
-            industry_chart if not industry_rankings.is_empty() else mo.md("No industry ranking rows match these filters."),
             mo.hstack([industry_metric_input, industry_limit_input], wrap=True),
+            industry_chart if not industry_rankings.is_empty() else mo.md("No industry ranking rows match these filters."),
             mo.accordion(
-                {"**View detailed industry data**": industry_rankings}
+                {
+                    "**View detailed industry data**": mo.ui.table(
+                        industry_rankings.with_columns(
+                            pl.col("NAICS code").cast(pl.String)
+                        ),
+                        selection=None,
+                        pagination=None,
+                        show_column_summaries=True,
+                    )
+                }
             ),
         ]
     )
@@ -643,17 +659,26 @@ def _(
         .properties(
             title=f"Across all borrower states by {state_metric.lower()}",
             width="container",
-            height=max(240, state_rankings.height * 24),
+            height=max(160, min(900, state_rankings.height * 28)),
             description="Horizontal bar chart comparing all borrower states.",
         )
         .configure(**chart_style)
     )
     state_panel = mo.vstack(
         [
-            state_chart if not state_rankings.is_empty() else mo.md("No state ranking rows match these filters."),
-            mo.md("Across all borrower states: retains industry, date, and loan-range filters, but ignores the selected borrower states."),
             mo.hstack([state_metric_input, state_limit_input], wrap=True),
-            mo.accordion({"**View detailed state data**": state_rankings}),
+            mo.md("Across all borrower states: retains industry, date, and loan-range filters, but ignores the selected borrower states."),
+            state_chart if not state_rankings.is_empty() else mo.md("No state ranking rows match these filters."),
+            mo.accordion(
+                {
+                    "**View detailed state data**": mo.ui.table(
+                        state_rankings,
+                        selection=None,
+                        pagination=None,
+                        show_column_summaries=True,
+                    )
+                }
+            ),
         ]
     )
 
@@ -661,7 +686,7 @@ def _(
         alt.Chart(loan_size_distribution)
         .mark_bar(color="#087e8b")
         .encode(
-            x=alt.X("Loan count:Q", title="Number of loans", axis=alt.Axis(tickMinStep=1, format="d")),
+            x=alt.X("Loan count:Q", title="Number of loans", axis=alt.Axis(tickMinStep=1, format=",d")),
             y=alt.Y("Approved loan amount band:N", sort=[
                 "Under $150,000",
                 "$150,000 to under $350,000",
@@ -686,7 +711,7 @@ def _(
         .properties(
             title="Loan-size distribution",
             width="container",
-            height=240,
+            height=max(160, min(260, loan_size_distribution.height * 40)),
             description="Horizontal bar chart of loans grouped into non-overlapping dollar bands.",
         )
         .configure(**chart_style)
@@ -694,7 +719,16 @@ def _(
     size_panel = mo.vstack(
         [
             size_chart if not loan_size_distribution.is_empty() else mo.md("No loan-size bands match these filters."),
-            mo.accordion({"**View detailed loan-size data**": loan_size_distribution}),
+            mo.accordion(
+                {
+                    "**View detailed loan-size data**": mo.ui.table(
+                        loan_size_distribution,
+                        selection=None,
+                        pagination=None,
+                        show_column_summaries=True,
+                    )
+                }
+            ),
         ],
         gap=0.35,
     )
@@ -704,7 +738,7 @@ def _(
         .mark_bar(color="#12324a")
         .encode(
             x=alt.X(f"{lender_field}:Q", title=lender_axis_title, axis=lender_axis),
-            y=alt.Y("Lender:N", sort="-x", title=None, axis=alt.Axis(labelLimit=420)),
+            y=alt.Y("Lender:N", sort="-x", title=None, axis=alt.Axis(labelLimit=520)),
             tooltip=[
                 alt.Tooltip("Lender:N", title="Lender"),
                 alt.Tooltip("Loan count:Q", title="Loan count", format=","),
@@ -721,16 +755,25 @@ def _(
         .properties(
             title=f"Lender ranking by {lender_metric.lower()}",
             width="container",
-            height=max(240, lender_rankings.height * 24),
+            height=max(160, min(560, lender_rankings.height * 30)),
             description="Horizontal bar chart of the top selected lender rankings.",
         )
         .configure(**chart_style)
     )
     lender_panel = mo.vstack(
         [
-            lender_chart if not lender_rankings.is_empty() else mo.md("No lender ranking rows match these filters."),
             mo.hstack([lender_metric_input, lender_limit_input], wrap=True),
-            mo.accordion({"**View detailed lender data**": lender_rankings}),
+            lender_chart if not lender_rankings.is_empty() else mo.md("No lender ranking rows match these filters."),
+            mo.accordion(
+                {
+                    "**View detailed lender data**": mo.ui.table(
+                        lender_rankings,
+                        selection=None,
+                        pagination=None,
+                        show_column_summaries=True,
+                    )
+                }
+            ),
         ]
     )
     overview_tabs = mo.ui.tabs(
@@ -1608,16 +1651,22 @@ def _(match_count, mo, search_submitted, status_counts, top_lenders):
         status_counts["Status code"].replace(STATUS_LABELS).alias("Status")
     )
 
-    mo.hstack(
-        [
-            mo.vstack([mo.md("**Top 10 lenders**"), top_lenders]),
-            mo.vstack(
+    mo.accordion(
+        {
+            "**View exact lender and loan-status counts**": mo.hstack(
                 [
-                    mo.md("**Loan status counts**"),
-                    status_counts_display[["Status", "Status code", "Loan count"]],
+                    mo.vstack([mo.md("**Top 10 lenders**"), top_lenders]),
+                    mo.vstack(
+                        [
+                            mo.md("**Loan status counts**"),
+                            status_counts_display[
+                                ["Status", "Status code", "Loan count"]
+                            ],
+                        ]
+                    ),
                 ]
-            ),
-        ]
+            )
+        }
     )
     return
 
@@ -1628,12 +1677,40 @@ def _(alt, match_count, mo, search_submitted, top_lenders):
 
     chart = (
         alt.Chart(top_lenders)
-        .mark_bar()
+        .mark_bar(color="#12324a")
         .encode(
-            x=alt.X("Loan count:Q", title="Number of loans"),
-            y=alt.Y("Lender:N", sort="-x", title="Lender"),
+            x=alt.X(
+                "Loan count:Q",
+                title="Number of loans",
+                axis=alt.Axis(format=",d", tickMinStep=1, grid=False),
+            ),
+            y=alt.Y(
+                "Lender:N",
+                sort="-x",
+                title=None,
+                axis=alt.Axis(labelLimit=520, grid=False),
+            ),
+            tooltip=[
+                alt.Tooltip("Lender:N", title="Lender"),
+                alt.Tooltip("Loan count:Q", title="Loan count", format=","),
+            ],
         )
-        .properties(title="Top 10 lenders by loan count")
+        .properties(
+            title="Top lenders by loan count",
+            width="container",
+            height=max(160, min(420, top_lenders.height * 32)),
+        )
+        .configure(
+            axis={
+                "labelColor": "#344f5e",
+                "titleColor": "#12324a",
+                "labelFontSize": 12,
+                "domainColor": "#c7d7dc",
+                "tickColor": "#c7d7dc",
+            },
+            view={"stroke": None},
+            title={"color": "#12324a", "fontSize": 16},
+        )
     )
     chart
     return
@@ -1820,10 +1897,8 @@ def _(
                 {
                     "Industry": _industry_name,
                     "NAICS code": _code,
-                    "Loan count": f'{_row["Loan count"]:,}',
-                    "Total approved dollars": _exact_dollars(
-                        _row["Total approved dollars"]
-                    ),
+                    "Loan count": _row["Loan count"],
+                    "Total approved dollars": _row["Total approved dollars"],
                 }
             )
         if _industry_chart_rows:
@@ -1834,7 +1909,7 @@ def _(
                     x=alt.X(
                         "Loan count:Q",
                         title="Number of loans",
-                        axis=alt.Axis(tickMinStep=1, format="d"),
+                        axis=alt.Axis(tickMinStep=1, format=",d", grid=False),
                     ),
                     y=alt.Y("Industry:N", sort="-x", title=None),
                     tooltip=[
@@ -1851,7 +1926,9 @@ def _(
                 .properties(
                     title="Top industries by loan count",
                     width="container",
-                    height=max(180, len(_industry_chart_rows) * 28),
+                    height=max(
+                        112, min(280, len(_industry_chart_rows) * 44)
+                    ),
                 )
             )
             _industry_chart = _industry_chart.configure(
@@ -1866,9 +1943,14 @@ def _(
                 mo.accordion(
                     {
                         "**View exact industry values**": mo.ui.table(
-                            _industry_table_rows,
+                            pl.DataFrame(_industry_table_rows),
                             selection=None,
                             show_download=False,
+                            show_column_summaries=True,
+                            format_mapping={
+                                "Loan count": "{:,}".format,
+                                "Total approved dollars": _exact_dollars,
+                            },
                         )
                     }
                 ),
@@ -1888,10 +1970,8 @@ def _(
             _state_table_rows.append(
                 {
                     "Borrower state": _row["Borrower state"],
-                    "Loan count": f'{_row["Loan count"]:,}',
-                    "Total approved dollars": _exact_dollars(
-                        _row["Total approved dollars"]
-                    ),
+                    "Loan count": _row["Loan count"],
+                    "Total approved dollars": _row["Total approved dollars"],
                 }
             )
         if _state_chart_rows:
@@ -1902,7 +1982,7 @@ def _(
                     x=alt.X(
                         "Loan count:Q",
                         title="Number of loans",
-                        axis=alt.Axis(tickMinStep=1, format="d"),
+                        axis=alt.Axis(tickMinStep=1, format=",d", grid=False),
                     ),
                     y=alt.Y("Borrower state:N", sort="-x", title=None),
                     tooltip=[
@@ -1918,7 +1998,7 @@ def _(
                 .properties(
                     title="Top borrower states by loan count",
                     width="container",
-                    height=max(180, len(_state_chart_rows) * 28),
+                    height=max(112, min(280, len(_state_chart_rows) * 44)),
                 )
             )
             _state_chart = _state_chart.configure(
@@ -1933,9 +2013,14 @@ def _(
                 mo.accordion(
                     {
                         "**View exact borrower-state values**": mo.ui.table(
-                            _state_table_rows,
+                            pl.DataFrame(_state_table_rows),
                             selection=None,
                             show_download=False,
+                            show_column_summaries=True,
+                            format_mapping={
+                                "Loan count": "{:,}".format,
+                                "Total approved dollars": _exact_dollars,
+                            },
                         )
                     }
                 ),
@@ -1949,7 +2034,7 @@ def _(
                 x=alt.X(
                     "Loan count:Q",
                     title="Number of loans",
-                    axis=alt.Axis(tickMinStep=1, format="d"),
+                    axis=alt.Axis(tickMinStep=1, format=",d", grid=False),
                 ),
                 y=alt.Y(
                     "Approved loan amount band:N",
@@ -1979,7 +2064,10 @@ def _(
             .properties(
                 title="Loan-size distribution",
                 width="container",
-                height=240,
+                height=max(
+                    112,
+                    min(240, lender_profile["loan_size_distribution"].height * 38),
+                ),
             )
             .configure(
                 axis={"labelColor": "#344f5e", "labelFontSize": 12},
@@ -1993,10 +2081,8 @@ def _(
                     "Approved loan amount band": _row[
                         "Approved loan amount band"
                     ],
-                    "Loan count": f'{_row["Loan count"]:,}',
-                    "Total approved dollars": _exact_dollars(
-                        _row["Total approved dollars"]
-                    ),
+                    "Loan count": _row["Loan count"],
+                    "Total approved dollars": _row["Total approved dollars"],
                 }
             )
         _size_panel = mo.vstack(
@@ -2007,9 +2093,14 @@ def _(
                 mo.accordion(
                     {
                         "**View exact loan-size values**": mo.ui.table(
-                            _size_table_rows,
+                            pl.DataFrame(_size_table_rows),
                             selection=None,
                             show_download=False,
+                            show_column_summaries=True,
+                            format_mapping={
+                                "Loan count": "{:,}".format,
+                                "Total approved dollars": _exact_dollars,
+                            },
                         )
                     }
                 ),
@@ -2041,7 +2132,7 @@ def _(
             _status_labels.append(
                 {
                     "Recorded status": f"{_status_label} ({_display_code})",
-                    "Loan count": f'{_row["Loan count"]:,}',
+                    "Loan count": _row["Loan count"],
                 }
             )
         lender_profile_items.extend(
@@ -2049,9 +2140,11 @@ def _(
                 mo.accordion(
                     {
                         "**View loan-status breakdown**": mo.ui.table(
-                            _status_labels,
+                            pl.DataFrame(_status_labels),
                             selection=None,
                             show_download=False,
+                            show_column_summaries=True,
+                            format_mapping={"Loan count": "{:,}".format},
                         )
                     }
                 ),
@@ -2431,17 +2524,17 @@ def _(
 
 
 @app.cell
-def _(
-    compare_message,
-    compare_results,
-    compare_values,
-    compare_status_labels,
-    mo,
-):
+def _(compare_results, compare_values, mo):
+    compare_metric_selector = mo.ui.dropdown(
+        options=[
+            "Loan count",
+            "Total approved dollars",
+            "Median loan size",
+        ],
+        value="Loan count",
+        label="Chart metric",
+    )
     if compare_results is not None:
-        comparison_rows = []
-        status_details = {}
-        validation_rows = []
         _comparison_applied_industries = []
         for _code in compare_values["industries"]:
             for _result in compare_results["results"]:
@@ -2450,16 +2543,61 @@ def _(
                         f'{_result["industry"]} ({_result["naics_code"]})'
                     )
                     break
+        _compare_states_text = ", ".join(compare_values["states"])
+        if not _compare_states_text:
+            _compare_states_text = "All borrower states"
+        compare_applied_filters = mo.md(
+            f"""
+            **Applied comparison filters:** {", ".join(_comparison_applied_industries)};
+            borrower states: {_compare_states_text};
+            loan range: ${compare_values["minimum"] * 1000:,.0f}–$
+            {compare_values["maximum"] * 1000:,.0f}.
+            """
+        )
+        comparison_chart_controls = mo.vstack(
+            [compare_applied_filters, compare_metric_selector]
+        )
+    else:
+        comparison_chart_controls = mo.md("")
+    comparison_chart_controls
+    return (compare_metric_selector,)
+
+
+@app.cell
+def _(
+    alt,
+    compare_message,
+    compare_results,
+    compare_values,
+    compare_status_labels,
+    compare_metric_selector,
+    mo,
+    pl,
+):
+    if compare_results is not None:
+
+        def _dollars_or_na(_value):
+            if _value is None:
+                return "Not available"
+            return f"${_value:,.0f}"
+
+        def _count_or_dash(_value):
+            if _value is None:
+                return "—"
+            return f"{_value:,}"
+
+        comparison_rows = []
+        status_details = {}
+        validation_rows = []
         for _comparison_result in compare_results["results"]:
             has_matches = _comparison_result["loan_count"] > 0
             leading_lender_text = "Not available"
-            median_text = "Not available"
-            total_dollars_text = "Not available"
             if has_matches:
-                total_dollars_text = (
-                    f'${_comparison_result["total_approved_dollars"]:,.0f}'
-                )
-                median_text = f'${_comparison_result["median_loan"]:,.0f}'
+                total_dollars_value = _comparison_result["total_approved_dollars"]
+                median_value = _comparison_result["median_loan"]
+            else:
+                total_dollars_value = None
+                median_value = None
             if _comparison_result["leading_lender"] is not None:
                 leading_lender_text = (
                     f'{_comparison_result["leading_lender"]} '
@@ -2468,15 +2606,16 @@ def _(
             comparison_rows.append(
                 {
                     "Industry": _comparison_result["industry"],
-                    "NAICS code": _comparison_result["naics_code"],
+                    "NAICS code": str(_comparison_result["naics_code"]),
                     "Result": "Matching loans" if has_matches else "No matching loans",
-                    "Loan count": f'{_comparison_result["loan_count"]:,}',
-                    "Total approved dollars": total_dollars_text,
-                    "Median approved loan": median_text,
-                    "Distinct lender count": f'{_comparison_result["lender_count"]:,}',
+                    "Loan count": _comparison_result["loan_count"],
+                    "Total approved dollars": total_dollars_value,
+                    "Median approved loan": median_value,
+                    "Distinct lender count": _comparison_result["lender_count"],
                     "Leading lender by loan count": leading_lender_text,
                 }
             )
+
             status_rows = []
             for _status_code, _status_count in _comparison_result["status_breakdown"]:
                 if _status_code is None:
@@ -2490,94 +2629,33 @@ def _(
                         "Recorded status": (
                             f"{_status_label} ({_status_code or 'NULL'})"
                         ),
-                        "Loan count": f"{_status_count:,}",
+                        "Loan count": _status_count,
                     }
                 )
             if not status_rows:
                 status_rows.append(
                     {
                         "Recorded status": "No matching loans",
-                        "Loan count": "—",
+                        "Loan count": None,
                     }
                 )
             status_details[
                 f'{_comparison_result["industry"]} ({_comparison_result["naics_code"]}) — loan-status breakdown'
             ] = mo.ui.table(
-                status_rows,
+                pl.DataFrame(status_rows),
                 selection=None,
                 show_download=False,
+                show_column_summaries=True,
+                format_mapping={"Loan count": _count_or_dash},
             )
             validation_rows.append(
                 {
                     "Industry": _comparison_result["industry"],
-                    "NAICS code": _comparison_result["naics_code"],
+                    "NAICS code": str(_comparison_result["naics_code"]),
                     "Rows before join": _comparison_result["before_join_count"],
                     "Rows after join": _comparison_result["after_join_count"],
                 }
             )
-        _compare_states_text = ", ".join(compare_values["states"])
-        if not _compare_states_text:
-            _compare_states_text = "All borrower states"
-        _applied_industries_text = ", ".join(_comparison_applied_industries)
-        compare_applied_filters = mo.md(
-            f"""
-            **Applied comparison filters:** Industries: {_applied_industries_text};
-            borrower states: {_compare_states_text};
-            loan range: ${compare_values["minimum"] * 1000:,.0f}–$
-            {compare_values["maximum"] * 1000:,.0f}.
-            """
-        )
-        comparison_table = mo.ui.table(
-            comparison_rows,
-            selection=None,
-            show_download=False,
-            label="Industry comparison",
-        )
-        compare_status_details = mo.accordion(status_details, multiple=True)
-        compare_validation = mo.accordion(
-            {
-                "Technical validation: rows before and after each NAICS join": mo.ui.table(
-                    validation_rows,
-                    selection=None,
-                    show_download=False,
-                )
-            }
-        )
-        compare_results_display = mo.vstack(
-            [
-                compare_applied_filters,
-                mo.callout(
-                    "All recorded loan statuses are included. These figures describe lending activity, not approval odds. When leading lenders tie, the alphabetically earliest BankName is shown.",
-                    kind="neutral",
-                ),
-                comparison_table,
-                compare_status_details,
-                compare_validation,
-            ]
-        )
-    else:
-        compare_results_display = compare_message
-    compare_results_display
-    return
-
-
-@app.cell
-def _(
-    alt,
-    compare_results,
-    mo,
-    pl,
-):
-    compare_metric_selector = mo.ui.dropdown(
-        options=[
-            "Loan count",
-            "Total approved dollars",
-            "Median loan size",
-        ],
-        value="Loan count",
-        label="Chart metric",
-    )
-    if compare_results is not None:
         compare_chart_rows = []
         for _chart_result in compare_results["results"]:
             compare_chart_rows.append(
@@ -2598,13 +2676,13 @@ def _(
         )
         if compare_metric_selector.value == "Loan count":
             compare_chart_field = "Loan count"
-            compare_chart_axis = alt.Axis(format=",d", tickMinStep=1)
+            compare_chart_axis = alt.Axis(format=",d", tickMinStep=1, grid=False)
             compare_chart_tooltip = alt.Tooltip(
                 "Loan count:Q", title="Loan count", format=","
             )
         elif compare_metric_selector.value == "Total approved dollars":
             compare_chart_field = "Total approved dollars"
-            compare_chart_axis = alt.Axis(format="$,.2s")
+            compare_chart_axis = alt.Axis(format="$,.2s", grid=False)
             compare_chart_tooltip = alt.Tooltip(
                 "Total approved dollars:Q",
                 title="Total approved dollars",
@@ -2612,7 +2690,7 @@ def _(
             )
         else:
             compare_chart_field = "Median loan size"
-            compare_chart_axis = alt.Axis(format="$,.2s")
+            compare_chart_axis = alt.Axis(format="$,.2s", grid=False)
             compare_chart_tooltip = alt.Tooltip(
                 "Median loan size:Q", title="Median loan size", format="$,.0f"
             )
@@ -2630,7 +2708,7 @@ def _(
                     "Industry:N",
                     title=None,
                     sort="-x",
-                    axis=alt.Axis(labelLimit=500),
+                    axis=alt.Axis(labelLimit=560, grid=False),
                 ),
                 tooltip=[
                     alt.Tooltip("Industry:N", title="Industry"),
@@ -2640,19 +2718,65 @@ def _(
             .properties(
                 title=f"{compare_chart_field} by industry",
                 width="container",
-                height=max(220, compare_chart_data.height * 48),
+                height=max(160, min(420, compare_chart_data.height * 56)),
             )
+            .configure(
+                axis={
+                    "labelColor": "#344f5e",
+                    "titleColor": "#12324a",
+                    "labelFontSize": 12,
+                    "domainColor": "#c7d7dc",
+                    "tickColor": "#c7d7dc",
+                },
+                view={"stroke": None},
+                title={"color": "#12324a", "fontSize": 16},
+            )
+        )
+        comparison_chart_display = compare_chart
+        comparison_table = mo.ui.table(
+            pl.DataFrame(comparison_rows),
+            selection=None,
+            show_download=False,
+            label="Industry comparison",
+            show_column_summaries=True,
+            format_mapping={
+                "Loan count": _count_or_dash,
+                "Total approved dollars": _dollars_or_na,
+                "Median approved loan": _dollars_or_na,
+                "Distinct lender count": _count_or_dash,
+            },
+        )
+        compare_status_details = mo.accordion(status_details, multiple=True)
+        compare_validation = mo.accordion(
+            {
+                "Technical validation: rows before and after each NAICS join": mo.ui.table(
+                    pl.DataFrame(validation_rows),
+                    selection=None,
+                    show_download=False,
+                    show_column_summaries=True,
+                )
+            }
+        )
+        compare_results_display = mo.vstack(
+            [
+                comparison_chart_display,
+                mo.callout(
+                    "All recorded loan statuses are included. These figures describe lending activity, not approval odds. When leading lenders tie, the alphabetically earliest BankName is shown.",
+                    kind="neutral",
+                ),
+                mo.accordion(
+                    {
+                        "**View exact comparison values**": comparison_table
+                    }
+                ),
+                compare_status_details,
+                compare_validation,
+            ]
         )
     else:
         compare_chart_data = None
-        compare_chart = None
-    if compare_chart is not None:
-        comparison_chart_display = mo.vstack(
-            [compare_metric_selector, compare_chart]
-        )
-    else:
-        comparison_chart_display = mo.md("")
-    comparison_chart_display
+        compare_results_display = compare_message
+    compare_results_display
     return compare_chart_data, compare_metric_selector
 
 

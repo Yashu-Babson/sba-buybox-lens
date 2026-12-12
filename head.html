@@ -1,0 +1,36 @@
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  // Marimo renders each tab strip inside a "shadow DOM" (a hidden mini-document) that a
+  // normal <style> tag cannot reach, so this script copies the tab CSS directly into each
+  // tab strip's hidden document instead, to make the tabs bigger and more distinctive.
+  var tabCss = [
+    '[role="tablist"] { max-height: none !important; background: transparent !important;',
+    '  padding: 0.3rem 0 !important; gap: 0.5rem !important; }',
+    'button[role="tab"] { font-size: 1.05rem !important; font-weight: 600 !important;',
+    '  padding: 0.7rem 1.4rem !important; border-radius: 0.6rem !important;',
+    '  border: 1px solid #d5e4e7 !important; background: #f2f7f8 !important; color: #405968 !important; }',
+    'button[role="tab"][data-state="active"] { background: #087e8b !important;',
+    '  color: #ffffff !important; border-color: #087e8b !important;',
+    '  box-shadow: 0 2px 6px rgba(8, 126, 139, 0.35) !important; }',
+  ].join("\n");
+
+  function styleTabs() {
+    document.querySelectorAll("marimo-tabs").forEach(function (tabs) {
+      // Each tab strip only needs the style copied into it once.
+      if (tabs.shadowRoot && !tabs.dataset.sbaStyled) {
+        var style = document.createElement("style");
+        style.textContent = tabCss;
+        tabs.shadowRoot.appendChild(style);
+        tabs.dataset.sbaStyled = "true";
+      }
+    });
+  }
+
+  styleTabs();
+  // Marimo redraws tabs whenever filters change, so keep watching for new ones.
+  new MutationObserver(styleTabs).observe(document.body, {
+    childList: true,
+    subtree: true,
+  });
+});
+</script>
