@@ -1,7 +1,7 @@
 import marimo
 
 __generated_with = "0.25.1"
-app = marimo.App(width="medium")
+app = marimo.App(width="full")
 
 
 @app.cell
@@ -59,11 +59,35 @@ def _():
 
 @app.cell
 def _(mo):
-    mo.md("""
-    # SBA 7(a) Buybox lens
-
-    Explore recorded SBA 7(a) lending activity nationally, then describe your
-    target business or choose filters to inspect a specific slice.
+    mo.Html("""
+    <style>
+      .sba-brand { color: #12324a; font-size: 2rem; line-height: 1.15; margin: 0; }
+      .sba-brand strong { font-weight: 750; }
+      .sba-brand span { color: #087e8b; font-weight: 400; }
+      .sba-subtitle { color: #405968; font-size: 1.05rem; margin: 0.45rem 0 1.5rem; }
+      .sba-stat-card { background: #f2f7f8; border: 1px solid #d5e4e7;
+        border-top: 3px solid #087e8b; border-radius: 0.55rem; padding: 0.85rem 1rem; }
+      .sba-stat-card p { color: #405968; font-size: 0.9rem; margin: 0; }
+      .sba-stat-card strong { color: #12324a; display: block; font-size: 1.5rem;
+        line-height: 1.35; margin-top: 0.2rem; }
+      .sba-note { border-left: 3px solid #087e8b; color: #344f5e;
+        padding: 0.45rem 0.75rem; }
+      .sba-overview-title { color: #12324a; font-size: 1.65rem; font-weight: 750;
+        margin: 0 0 0.15rem; }
+      .sba-overview-title::after { background: #087e8b; border-radius: 2px;
+        content: ""; display: block; height: 3px; margin-top: 0.45rem; width: 2.4rem; }
+      .sba-overview-intro { color: #405968; margin: 0 0 0.75rem; }
+      @media (max-width: 700px) {
+        header[aria-label="SBA 7(a) Buybox Lens"] { padding-top: 3rem; }
+        .sba-brand { font-size: 1.65rem; overflow-wrap: anywhere; }
+        .sba-brand strong { white-space: nowrap; }
+        .sba-stat-card { padding: 0.7rem; }
+      }
+    </style>
+    <header aria-label="SBA 7(a) Buybox Lens">
+      <h1 class="sba-brand"><strong>SBA 7(a)</strong> <span>Buybox Lens</span></h1>
+      <p class="sba-subtitle">Explore SBA lending patterns by industry, state, lender, and loan size.</p>
+    </header>
     """)
     return
 
@@ -115,24 +139,6 @@ def _(duckdb):
         min_amount_thousands,
         state_options,
     )
-
-
-@app.cell
-def _(mo):
-    mo.md("""
-    ---
-    ## Market overview
-
-    The national overview appears immediately. Empty industry or borrower-state
-    selections mean **all**. Editing filters keeps the current results until you
-    click **Update overview**.
-
-    All recorded loan statuses are included: paid in full, cancelled, charged
-    off, committed, and exempt. These are counts of recorded lending activity;
-    they do not establish approval odds, lender preference, or industry
-    attractiveness. State totals also reflect market size.
-    """)
-    return
 
 
 @app.cell
@@ -293,45 +299,46 @@ def _(
         on_click=reset_overview,
         label="Reset filters",
     )
-
     industry_metric_input = mo.ui.radio(
         options=["Loan count", "Total approved dollars"],
         value="Loan count",
         inline=True,
-        label="Rank industries by",
+        label="Rank by",
     )
     industry_limit_input = mo.ui.radio(
         options=["10", "20"],
         value="10",
         inline=True,
-        label="Show top",
+        label="Show",
     )
     state_metric_input = mo.ui.radio(
         options=["Loan count", "Total approved dollars"],
         value="Loan count",
         inline=True,
-        label="Rank states by",
+        label="Rank by",
     )
     state_limit_input = mo.ui.radio(
         options=["10", "20"],
         value="10",
         inline=True,
-        label="Show top",
+        label="Show",
     )
     lender_metric_input = mo.ui.radio(
         options=["Loan count", "Total approved dollars"],
         value="Loan count",
         inline=True,
-        label="Rank lenders by",
+        label="Rank by",
     )
     lender_limit_input = mo.ui.radio(
         options=["10", "20"],
         value="10",
         inline=True,
-        label="Show top",
+        label="Show",
     )
     overview_controls = mo.vstack(
         [
+            mo.md("### Refine market view"),
+            mo.md("Optional—start with the national picture, then narrow your view."),
             overview_date_input,
             overview_industry_control,
             overview_state_control,
@@ -341,15 +348,8 @@ def _(
                 wrap=True,
             ),
             mo.hstack([overview_update_button, overview_reset_button]),
-            mo.md("### Ranking display options"),
-            mo.vstack(
-                [
-                    mo.hstack([industry_metric_input, industry_limit_input], wrap=True),
-                    mo.hstack([state_metric_input, state_limit_input], wrap=True),
-                    mo.hstack([lender_metric_input, lender_limit_input], wrap=True),
-                ]
-            ),
-        ]
+        ],
+        gap=0.25,
     )
     return (
         industry_limit_input,
@@ -363,8 +363,8 @@ def _(
 
 
 @app.cell
-def _(overview_controls):
-    overview_controls
+def _(mo, overview_controls):
+    mo.sidebar(overview_controls, width="24rem")
     return
 
 
@@ -414,9 +414,7 @@ def _(
         approved loan amounts ${applied_overview_filters["minimum"]:,.0f}
         to ${applied_overview_filters["maximum"]:,.0f}.
 
-        **Data snapshot:** {DATA_SNAPSHOT_DATE:%Y-%m-%d}. Lenders are counted
-        by distinct source `BankName` values; different source names for one
-        institution are counted separately.
+        **Data snapshot:** {DATA_SNAPSHOT_DATE:%Y-%m-%d}.
         """
     )
     if overview_update_error() is not None:
@@ -432,8 +430,7 @@ def _(
     overview_filter_context = mo.vstack(
         [applied_filters_display, overview_filter_notice]
     )
-    overview_filter_context
-    return
+    return (overview_filter_context,)
 
 
 @app.cell
@@ -471,33 +468,39 @@ def _(
 @app.cell
 def _(
     alt,
+    DATA_SNAPSHOT_DATE,
     industry_metric_input,
+    industry_limit_input,
     lender_metric_input,
+    lender_limit_input,
     mo,
+    overview_filter_context,
     overview_results,
+    state_limit_input,
     state_metric_input,
 ):
+    def compact_dollars(value):
+        if value is None:
+            return "—"
+        if abs(value) >= 1_000_000_000:
+            return f"${value / 1_000_000_000:.1f}B"
+        if abs(value) >= 1_000_000:
+            return f"${value / 1_000_000:.1f}M"
+        if abs(value) >= 1_000:
+            return f"${value / 1_000:.0f}K"
+        return f"${value:,.0f}"
+
     overview_summary = overview_results["summary"]
-    overview_summary_cards = mo.hstack(
-        [
-            mo.stat(f'{overview_summary["loan_count"]:,}', label="Loans"),
-            mo.stat(
-                f'${overview_summary["total_approved"]:,.0f}',
-                label="Total approved dollars",
-            ),
-            mo.stat(
-                "—"
-                if overview_summary["median_approved"] is None
-                else f'${overview_summary["median_approved"]:,.0f}',
-                label="Median approved loan",
-            ),
-            mo.stat(
-                f'{overview_summary["lender_count"]:,}',
-                label="Distinct lenders",
-            ),
-        ],
-        widths="equal",
-        wrap=True,
+    overview_summary_cards = mo.Html(
+        f"""
+        <section aria-label="National lending summary" style="display:grid;
+          grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0.8rem">
+          <article class="sba-stat-card"><p>Loans</p><strong>{overview_summary["loan_count"]:,}</strong></article>
+          <article class="sba-stat-card"><p>Total approved dollars</p><strong>{compact_dollars(overview_summary["total_approved"])}</strong></article>
+          <article class="sba-stat-card"><p>Median approved loan</p><strong>{compact_dollars(overview_summary["median_approved"])}</strong></article>
+          <article class="sba-stat-card"><p>Distinct lenders</p><strong>{overview_summary["lender_count"]:,}</strong></article>
+        </section>
+        """
     )
     if overview_summary["loan_count"] == 0:
         overview_empty_message = mo.callout(
@@ -520,214 +523,241 @@ def _(
         ),
     }
     industry_metric = industry_metric_input.value
-    industry_field, industry_axis_title, industry_axis = ranking_metrics[
-        industry_metric
-    ]
+    industry_field, industry_axis_title, industry_axis = ranking_metrics[industry_metric]
     state_metric = state_metric_input.value
     state_field, state_axis_title, state_axis = ranking_metrics[state_metric]
     lender_metric = lender_metric_input.value
     lender_field, lender_axis_title, lender_axis = ranking_metrics[lender_metric]
 
-    overview_charts = []
-    if not industry_rankings.is_empty():
-        industry_chart = (
-            alt.Chart(industry_rankings)
-            .mark_bar()
-            .encode(
-                x=alt.X(
-                    f"{industry_field}:Q",
-                    title=industry_axis_title,
-                    axis=industry_axis,
-                ),
-                y=alt.Y("Industry:N", sort="-x", title="Industry"),
-                tooltip=[
-                    "NAICS code:N",
-                    "Industry:N",
-                    "Loan count:Q",
-                    "Total approved dollars:Q",
-                    "Median loan size:Q",
-                ],
-            )
-            .properties(
-                title=f"Industry ranking by {industry_metric.lower()}",
-                width=680,
-                height=max(240, industry_rankings.height * 22),
-            )
+    chart_style = {
+        "axis": {"labelColor": "#344f5e", "titleColor": "#12324a", "labelFontSize": 12},
+        "view": {"stroke": None},
+        "title": {"color": "#12324a", "fontSize": 16},
+    }
+    industry_tooltips = [
+        alt.Tooltip("NAICS code:Q", title="NAICS code", format="d"),
+        alt.Tooltip("Industry:N", title="Industry"),
+        alt.Tooltip("Loan count:Q", title="Loan count", format=","),
+        alt.Tooltip(
+            "Total approved dollars:Q",
+            title="Total approved dollars",
+            format="$,.0f",
+        ),
+        alt.Tooltip(
+            "Median loan size:Q", title="Median loan size", format="$,.0f"
+        ),
+    ]
+    industry_chart = (
+        alt.Chart(industry_rankings)
+        .mark_bar(color="#12324a")
+        .encode(
+            x=alt.X(f"{industry_field}:Q", title=industry_axis_title, axis=industry_axis),
+            y=alt.Y("Industry:N", sort="-x", title=None, axis=alt.Axis(labelLimit=420)),
+            tooltip=industry_tooltips,
         )
-        overview_charts.append(
-            mo.vstack(
-                [
-                    mo.md("### Industry rankings"),
-                    industry_chart,
-                    industry_rankings,
-                ]
-            )
+        .properties(
+            title=f"Industry ranking by {industry_metric.lower()}",
+            width="container",
+            height=max(240, industry_rankings.height * 24),
+            description="Horizontal bar chart of the top selected industry rankings.",
         )
-    else:
-        overview_charts.append(
-            mo.vstack(
-                [
-                    mo.md("### Industry rankings"),
-                    mo.md("No industry ranking rows match these filters."),
-                    industry_rankings,
-                ]
-            )
-        )
-
-    if not state_rankings.is_empty():
-        state_chart = (
-            alt.Chart(state_rankings)
-            .mark_bar()
-            .encode(
-                x=alt.X(
-                    f"{state_field}:Q",
-                    title=state_axis_title,
-                    axis=state_axis,
-                ),
-                y=alt.Y("Borrower state:N", sort="-x", title="Borrower state"),
-                tooltip=[
-                    "Borrower state:N",
-                    "Loan count:Q",
-                    "Total approved dollars:Q",
-                    "Median loan size:Q",
-                    "Lender count:Q",
-                ],
-            )
-            .properties(
-                title=f"Across all borrower states by {state_metric.lower()}",
-                width=680,
-                height=max(240, state_rankings.height * 22),
-            )
-        )
-        overview_charts.append(
-            mo.vstack(
-                [
-                    mo.md("### State rankings — Across all borrower states"),
-                    mo.md(
-                        "Uses the applied industry, approval-date, and loan-amount "
-                        "filters; ignores the selected borrower-state filter."
-                    ),
-                    state_chart,
-                    state_rankings,
-                ]
-            )
-        )
-    else:
-        overview_charts.append(
-            mo.vstack(
-                [
-                    mo.md("### State rankings — Across all borrower states"),
-                    mo.md(
-                        "Uses the applied industry, approval-date, and loan-amount "
-                        "filters; ignores the selected borrower-state filter."
-                    ),
-                    mo.md("No state ranking rows match these filters."),
-                    state_rankings,
-                ]
-            )
-        )
-
-    if not loan_size_distribution.is_empty():
-        size_chart = (
-            alt.Chart(loan_size_distribution)
-            .mark_bar()
-            .encode(
-                x=alt.X("Loan count:Q", title="Number of loans"),
-                y=alt.Y(
-                    "Approved loan amount band:N",
-                    sort=[
-                        "Under $150,000",
-                        "$150,000 to under $350,000",
-                        "$350,000 to under $750,000",
-                        "$750,000 to under $1,500,000",
-                        "$1,500,000 to under $3,000,000",
-                        "$3,000,000 and over",
-                    ],
-                    title="Approved loan amount",
-                ),
-                tooltip=[
-                    "Approved loan amount band:N",
-                    "Loan count:Q",
-                    "Total approved dollars:Q",
-                ],
-            )
-            .properties(
-                title="Loan-size distribution",
-                width=680,
-                height=220,
-            )
-        )
-        overview_charts.append(
-            mo.vstack(
-                [
-                    mo.md("### Loan-size distribution"),
-                    size_chart,
-                    loan_size_distribution,
-                ]
-            )
-        )
-    else:
-        overview_charts.append(
-            mo.vstack(
-                [
-                    mo.md("### Loan-size distribution"),
-                    loan_size_distribution,
-                ]
-            )
-        )
-
-    if not lender_rankings.is_empty():
-        lender_chart = (
-            alt.Chart(lender_rankings)
-            .mark_bar()
-            .encode(
-                x=alt.X(
-                    f"{lender_field}:Q",
-                    title=lender_axis_title,
-                    axis=lender_axis,
-                ),
-                y=alt.Y("Lender:N", sort="-x", title="Lender"),
-                tooltip=[
-                    "Lender:N",
-                    "Loan count:Q",
-                    "Total approved dollars:Q",
-                    "Median loan size:Q",
-                ],
-            )
-            .properties(
-                title=f"Lender ranking by {lender_metric.lower()}",
-                width=680,
-                height=max(240, lender_rankings.height * 22),
-            )
-        )
-        overview_charts.append(
-            mo.vstack(
-                [
-                    mo.md("### Lender rankings"),
-                    lender_chart,
-                    lender_rankings,
-                ]
-            )
-        )
-    else:
-        overview_charts.append(
-            mo.vstack(
-                [
-                    mo.md("### Lender rankings"),
-                    mo.md("No lender ranking rows match these filters."),
-                    lender_rankings,
-                ]
-            )
-        )
-
-    mo.vstack(
+        .configure(**chart_style)
+    )
+    industry_panel = mo.vstack(
         [
-            overview_summary_cards,
-            overview_empty_message,
-            *overview_charts,
+            industry_chart if not industry_rankings.is_empty() else mo.md("No industry ranking rows match these filters."),
+            mo.hstack([industry_metric_input, industry_limit_input], wrap=True),
+            mo.accordion({"Detailed industry ranking": industry_rankings}),
         ]
     )
-    return
+
+    state_chart = (
+        alt.Chart(state_rankings)
+        .mark_bar(color="#087e8b")
+        .encode(
+            x=alt.X(f"{state_field}:Q", title=state_axis_title, axis=state_axis),
+            y=alt.Y("Borrower state:N", sort="-x", title=None),
+            tooltip=[
+                alt.Tooltip("Borrower state:N", title="Borrower state"),
+                alt.Tooltip("Loan count:Q", title="Loan count", format=","),
+                alt.Tooltip(
+                    "Total approved dollars:Q",
+                    title="Total approved dollars",
+                    format="$,.0f",
+                ),
+                alt.Tooltip(
+                    "Median loan size:Q", title="Median loan size", format="$,.0f"
+                ),
+                alt.Tooltip("Lender count:Q", title="Lender count", format=","),
+            ],
+        )
+        .properties(
+            title=f"Across all borrower states by {state_metric.lower()}",
+            width="container",
+            height=max(240, state_rankings.height * 24),
+            description="Horizontal bar chart comparing all borrower states.",
+        )
+        .configure(**chart_style)
+    )
+    state_panel = mo.vstack(
+        [
+            state_chart if not state_rankings.is_empty() else mo.md("No state ranking rows match these filters."),
+            mo.md("Across all borrower states: retains industry, date, and loan-range filters, but ignores the selected borrower states."),
+            mo.hstack([state_metric_input, state_limit_input], wrap=True),
+            mo.accordion({"Detailed state ranking": state_rankings}),
+        ]
+    )
+
+    size_chart = (
+        alt.Chart(loan_size_distribution)
+        .mark_bar(color="#087e8b")
+        .encode(
+            x=alt.X("Loan count:Q", title="Number of loans", axis=alt.Axis(tickMinStep=1, format="d")),
+            y=alt.Y("Approved loan amount band:N", sort=[
+                "Under $150,000",
+                "$150,000 to under $350,000",
+                "$350,000 to under $750,000",
+                "$750,000 to under $1,500,000",
+                "$1,500,000 to under $3,000,000",
+                "$3,000,000 and over",
+            ], title=None),
+            tooltip=[
+                alt.Tooltip(
+                    "Approved loan amount band:N",
+                    title="Approved loan amount band",
+                ),
+                alt.Tooltip("Loan count:Q", title="Loan count", format=","),
+                alt.Tooltip(
+                    "Total approved dollars:Q",
+                    title="Total approved dollars",
+                    format="$,.0f",
+                ),
+            ],
+        )
+        .properties(
+            title="Loan-size distribution",
+            width="container",
+            height=240,
+            description="Horizontal bar chart of loans grouped into non-overlapping dollar bands.",
+        )
+        .configure(**chart_style)
+    )
+    size_panel = mo.vstack(
+        [
+            size_chart if not loan_size_distribution.is_empty() else mo.md("No loan-size bands match these filters."),
+            mo.accordion({"Detailed loan-size distribution": loan_size_distribution}),
+        ],
+        gap=0.35,
+    )
+
+    lender_chart = (
+        alt.Chart(lender_rankings)
+        .mark_bar(color="#12324a")
+        .encode(
+            x=alt.X(f"{lender_field}:Q", title=lender_axis_title, axis=lender_axis),
+            y=alt.Y("Lender:N", sort="-x", title=None, axis=alt.Axis(labelLimit=420)),
+            tooltip=[
+                alt.Tooltip("Lender:N", title="Lender"),
+                alt.Tooltip("Loan count:Q", title="Loan count", format=","),
+                alt.Tooltip(
+                    "Total approved dollars:Q",
+                    title="Total approved dollars",
+                    format="$,.0f",
+                ),
+                alt.Tooltip(
+                    "Median loan size:Q", title="Median loan size", format="$,.0f"
+                ),
+            ],
+        )
+        .properties(
+            title=f"Lender ranking by {lender_metric.lower()}",
+            width="container",
+            height=max(240, lender_rankings.height * 24),
+            description="Horizontal bar chart of the top selected lender rankings.",
+        )
+        .configure(**chart_style)
+    )
+    lender_panel = mo.vstack(
+        [
+            lender_chart if not lender_rankings.is_empty() else mo.md("No lender ranking rows match these filters."),
+            mo.hstack([lender_metric_input, lender_limit_input], wrap=True),
+            mo.accordion({"Detailed lender ranking": lender_rankings}),
+        ]
+    )
+    overview_tabs = mo.ui.tabs(
+        {
+            "Industries": industry_panel,
+            "States": state_panel,
+            "Loan sizes": size_panel,
+            "Lenders": lender_panel,
+        },
+        value="Industries",
+        label="Market overview breakdown",
+    )
+    exact_median = "—"
+    if overview_summary["median_approved"] is not None:
+        exact_median = f'${overview_summary["median_approved"]:,.0f}'
+    exact_summary_details = mo.accordion(
+        {
+            "Exact summary values": mo.md(
+                f"""
+                - Total approved dollars: **${overview_summary["total_approved"]:,.0f}**
+                - Median approved loan: **{exact_median}**
+                - Data snapshot: **{DATA_SNAPSHOT_DATE:%Y-%m-%d}**
+                """
+            )
+        }
+    )
+    join_counts = overview_results["industry_join_counts"]
+    about_data = mo.accordion(
+        {
+            "About the data": mo.md(
+                f"""
+                The overview uses the SBA 7(a) FOIA database snapshot dated
+                **{DATA_SNAPSHOT_DATE:%Y-%m-%d}**. All recorded statuses are
+                included: paid in full (`P I F`), cancelled (`CANCLD`), charged
+                off (`CHGOFF`), committed (`COMMIT`), and exempt (`EXEMPT`).
+
+                Lenders are counted by the exact source `BankName`; different
+                names for one institution count separately. Industry descriptions
+                are attached using a left join on NAICS code. For these applied
+                filters, the row count was **{join_counts["before_join"]:,} before**
+                and **{join_counts["after_join"]:,} after** that join. A differing
+                count stops the overview rather than silently changing the results.
+
+                State rankings compare all borrower states, retaining applied
+                industry, date, and loan-amount filters but ignoring selected
+                states. Loan-size bands do not overlap: under $150,000; $150,000
+                to under $350,000; $350,000 to under $750,000; $750,000 to under
+                $1,500,000; $1,500,000 to under $3,000,000; and $3,000,000 or more.
+                These records describe lending activity, not approval odds,
+                lender preference, or industry attractiveness. State totals also
+                reflect market size.
+                """
+            )
+        }
+    )
+    overview_notice = mo.md(
+        '<p class="sba-note">Includes all recorded loan statuses. These figures describe lending activity, not approval odds.</p>'
+    )
+    overview_display = mo.vstack(
+        [
+            mo.Html(
+                '<h2 class="sba-overview-title">Market overview</h2>'
+                '<p class="sba-overview-intro">Start with the national picture, then narrow your view. Empty industry or borrower-state selections mean <strong>all</strong>.</p>'
+            ),
+            overview_summary_cards,
+            overview_notice,
+            overview_empty_message,
+            overview_filter_context,
+            overview_tabs,
+            exact_summary_details,
+            about_data,
+        ],
+        gap=0.35,
+    )
+    overview_display
+    return compact_dollars, overview_tabs
 
 
 @app.cell

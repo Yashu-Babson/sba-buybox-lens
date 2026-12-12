@@ -275,6 +275,29 @@ class MarketOverviewTests(unittest.TestCase):
             (default_filters["start_date"], default_filters["end_date"]),
         )
 
+    def test_market_overview_tabs_and_ranking_controls(self):
+        _, definitions = app.run()
+        tabs = definitions["overview_tabs"]
+        industry_metric = definitions["industry_metric_input"]
+        industry_limit = definitions["industry_limit_input"]
+
+        self.assertEqual(tabs.value, "Industries")
+        for label in ("Industries", "States", "Loan sizes", "Lenders"):
+            self.assertIn(label, tabs.text)
+        self.assertEqual(industry_metric.value, "Loan count")
+        self.assertEqual(industry_limit.value, "10")
+        self.assertEqual(
+            definitions["compact_dollars"](213134387218),
+            "$213.1B",
+        )
+
+        tabs._update("1")
+        industry_metric._update("Total approved dollars")
+        industry_limit._update("20")
+        self.assertEqual(tabs.value, "States")
+        self.assertEqual(industry_metric.value, "Total approved dollars")
+        self.assertEqual(industry_limit.value, "20")
+
 
 if __name__ == "__main__":
     unittest.main()
