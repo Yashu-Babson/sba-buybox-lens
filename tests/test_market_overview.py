@@ -298,6 +298,42 @@ class MarketOverviewTests(unittest.TestCase):
         self.assertEqual(industry_metric.value, "Total approved dollars")
         self.assertEqual(industry_limit.value, "20")
 
+    def test_examples_fill_description_without_submitting_ai(self):
+        _, definitions = app.run()
+        self.assertIsNone(definitions["ai_request_form"].value)
+        self.assertIsNone(definitions["search_request"]())
+
+        definitions["example_one_button"]._update(1)
+
+        self.assertEqual(
+            definitions["ai_description"](),
+            "A plumbing and HVAC services business in Massachusetts seeking an SBA loan between $2 million and $4 million.",
+        )
+        self.assertIsNone(definitions["ai_request_form"].value)
+        self.assertIsNone(definitions["search_request"]())
+
+        definitions["example_two_button"]._update(1)
+        self.assertIn("manufacturing business in California", definitions["ai_description"]())
+        self.assertIsNone(definitions["ai_request_form"].value)
+
+    def test_manual_search_keeps_submitted_snapshot_and_flags_draft_edits(self):
+        _, definitions = app.run()
+        first_code = next(iter(definitions["industry_options"].values()))
+        definitions["set_manual_industries_and_mark"]([first_code])
+        definitions["set_manual_states_and_mark"](["MA"])
+
+        definitions["manual_search_button"]._update(1)
+        submitted = definitions["search_request"]()
+        self.assertEqual(submitted["source"], "manual")
+        self.assertEqual(submitted["industries"], [first_code])
+        self.assertEqual(submitted["states"], ["MA"])
+        self.assertFalse(definitions["search_draft_changed"]())
+
+        second_code = list(definitions["industry_options"].values())[1]
+        definitions["set_manual_industries_and_mark"]([first_code, second_code])
+        self.assertEqual(definitions["search_request"](), submitted)
+        self.assertTrue(definitions["search_draft_changed"]())
+
 
 if __name__ == "__main__":
     unittest.main()

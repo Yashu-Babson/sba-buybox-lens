@@ -337,8 +337,10 @@ def _(
     )
     overview_controls = mo.vstack(
         [
-            mo.md("### Refine market view"),
-            mo.md("Optional—start with the national picture, then narrow your view."),
+            mo.md("### Market overview filters"),
+            mo.md(
+                "These controls affect Part 1 only. Optional—start with the national picture, then narrow your view."
+            ),
             overview_date_input,
             overview_industry_control,
             overview_state_control,
@@ -743,7 +745,7 @@ def _(
     overview_display = mo.vstack(
         [
             mo.Html(
-                '<h2 class="sba-overview-title">Market overview</h2>'
+                '<h2 class="sba-overview-title">01 · Market overview.</h2>'
                 '<p class="sba-overview-intro">Start with the national picture, then narrow your view. Empty industry or borrower-state selections mean <strong>all</strong>.</p>'
             ),
             overview_summary_cards,
@@ -763,11 +765,12 @@ def _(
 @app.cell
 def _(mo):
     mo.md("""
-    ---
-    ## Suggest filters with AI
+    <hr style="border:0;border-top:1px solid #d5e4e7;margin:2.5rem 0 2rem">
+    ## 02 · Explore your financing landscape.
 
-    The suggestion is a starting point. Review and edit the NAICS codes, state,
-    and loan range before applying it to the search.
+    Describe a business you’re considering—or choose your own filters—to discover recorded lending activity in that segment.
+
+    ### Describe your target business
     """)
     return
 
@@ -775,31 +778,88 @@ def _(mo):
 @app.cell
 def _(mo):
     search_request, set_search_request = mo.state(None)
-    return search_request, set_search_request
+    search_draft_changed, set_search_draft_changed = mo.state(False)
+    ai_description, set_ai_description = mo.state(
+        "", allow_self_loops=True
+    )
+    return (
+        ai_description,
+        search_draft_changed,
+        search_request,
+        set_ai_description,
+        set_search_draft_changed,
+        set_search_request,
+    )
 
 
 @app.cell
-def _(mo, set_search_request):
-    def clear_search_results(_):
-        set_search_request(None)
+def _(ai_description, mo, set_ai_description, set_search_draft_changed):
+    def mark_search_draft_changed(_):
+        set_search_draft_changed(True)
+
+    def fill_example_one(_):
+        set_ai_description(
+            "A plumbing and HVAC services business in Massachusetts seeking an SBA loan between $2 million and $4 million."
+        )
+        set_search_draft_changed(True)
+
+    def fill_example_two(_):
+        set_ai_description(
+            "A small manufacturing business in California seeking an SBA loan around $1 million."
+        )
+        set_search_draft_changed(True)
 
     ai_request_form = mo.ui.text_area(
+        value=ai_description(),
         label="Describe your target business in one sentence",
         placeholder="HVAC or plumbing services in Massachusetts, seeking an SBA loan around $3M.",
         rows=3,
         max_length=1000,
         full_width=True,
+        on_change=set_ai_description,
     ).form(
-        submit_button_label="Suggest filters",
+        submit_button_label="Find relevant filters",
         bordered=False,
-        on_change=clear_search_results,
+        on_change=mark_search_draft_changed,
     )
-    return (ai_request_form,)
+    example_one_button = mo.ui.button(
+        on_click=fill_example_one,
+        label="Plumbing & HVAC in Massachusetts",
+    )
+    example_two_button = mo.ui.button(
+        on_click=fill_example_two,
+        label="Manufacturing in California",
+    )
+    example_buttons = mo.hstack(
+        [example_one_button, example_two_button],
+        wrap=True,
+    )
+    description_panel = mo.vstack(
+        [
+            ai_request_form,
+            mo.md("**Examples — choose one to fill the description:**"),
+            example_buttons,
+        ],
+        gap=0.35,
+    ).style(
+        {
+            "background-color": "#f2f7f8",
+            "border": "1px solid #d5e4e7",
+            "border-radius": "0.55rem",
+            "padding": "1rem",
+        }
+    )
+    return (
+        ai_request_form,
+        description_panel,
+        example_one_button,
+        example_two_button,
+    )
 
 
 @app.cell
-def _(ai_request_form):
-    ai_request_form
+def _(description_panel):
+    description_panel
     return
 
 
@@ -829,6 +889,7 @@ def _(
     mo,
     openrouter_api_key,
     requests,
+    set_search_draft_changed,
     set_ai_industries,
     set_ai_states,
     state_options,
@@ -857,6 +918,7 @@ def _(
                     state_options,
                 )
                 set_ai_industries(list(ai_suggestion["naics_codes"]))
+                set_search_draft_changed(True)
                 suggested_states = []
                 if ai_suggestion["state"] is not None:
                     suggested_states.append(ai_suggestion["state"])
@@ -880,7 +942,7 @@ def _(
             ai_status = mo.callout(" ".join(warnings), kind="warn")
         else:
             ai_status = mo.callout(
-                "Review or edit the suggested filters below, then apply them.",
+                "Review or edit the suggested filters below, then apply them to explore this segment.",
                 kind="success",
             )
     else:
@@ -913,7 +975,9 @@ def _(
     ai_industries,
     ai_states,
     mo,
+    search_draft_changed,
     set_search_request,
+    set_search_draft_changed,
     set_ai_industries,
     set_ai_states,
     state_options,
@@ -927,12 +991,24 @@ def _(
         if proposed_max_thousands is None:
             proposed_max_thousands = max_amount_thousands
 
+        def mark_ai_filters_changed(_value):
+            set_search_draft_changed(True)
+
+        def set_ai_industries_and_mark(values):
+            set_ai_industries(values)
+            set_search_draft_changed(True)
+
+        def set_ai_states_and_mark(values):
+            set_ai_states(values)
+            set_search_draft_changed(True)
+
         ai_minimum_filter = mo.ui.number(
             start=0,
             step=0.001,
             value=proposed_min_thousands,
             label="Minimum loan amount (thousands of $)",
             full_width=True,
+            on_change=mark_ai_filters_changed,
         )
         ai_maximum_filter = mo.ui.number(
             start=0,
@@ -940,23 +1016,26 @@ def _(
             value=proposed_max_thousands,
             label="Maximum loan amount (thousands of $)",
             full_width=True,
+            on_change=mark_ai_filters_changed,
         )
 
         def apply_ai_filters(_):
             set_search_request(
                 {
+                    "source": "AI",
                     "industries": list(ai_industries()),
                     "states": list(ai_states()),
                     "minimum": ai_minimum_filter.value,
                     "maximum": ai_maximum_filter.value,
                 }
             )
+            set_search_draft_changed(False)
 
         ai_industry_control = multi_choice_control(
             mo,
             industry_options,
             ai_industries,
-            set_ai_industries,
+            set_ai_industries_and_mark,
             "industry",
             "Selected industries",
         )
@@ -964,12 +1043,13 @@ def _(
             mo,
             state_options,
             ai_states,
-            set_ai_states,
+            set_ai_states_and_mark,
             "borrower state",
             "Selected borrower states",
         )
         ai_review_fields = mo.vstack(
             [
+                mo.md("### Review your search"),
                 ai_industry_control,
                 ai_state_control,
                 ai_minimum_filter,
@@ -978,12 +1058,13 @@ def _(
         )
         ai_apply_button = mo.ui.button(
             on_click=apply_ai_filters,
-            label="Apply filters and search",
+            label="Apply filters and explore",
             kind="success",
             full_width=True,
         )
         ai_review_display = mo.vstack(
-            [ai_review_fields, ai_apply_button]
+            [ai_review_fields, ai_apply_button],
+            gap=0.4,
         )
     else:
         ai_review_display = None
@@ -991,16 +1072,18 @@ def _(
 
 
 @app.cell
-def _(ai_review_display):
-    ai_review_display
+def _(ai_review_display, mo):
+    review_items = []
+    if ai_review_display is not None:
+        review_items.append(ai_review_display)
+    review_items.append(mo.md('[Or choose filters yourself](#manual-filters)'))
+    mo.vstack(review_items, gap=0.4)
     return
 
 
 @app.cell
 def _(mo):
-    mo.md("""
-    ## Filters
-    """)
+    mo.Html('<h3 id="manual-filters">Or choose filters yourself</h3>')
     return
 
 
@@ -1014,16 +1097,21 @@ def _(
     multi_choice_control,
     mo,
     set_search_request,
+    set_search_draft_changed,
     set_manual_industries,
     set_manual_states,
     state_options,
 ):
+    def mark_manual_filters_changed(_value):
+        set_search_draft_changed(True)
+
     minimum_filter = mo.ui.number(
         start=0,
         step=0.001,
         value=min_amount_thousands,
         label="Minimum loan amount (thousands of $)",
         full_width=True,
+        on_change=mark_manual_filters_changed,
     )
     maximum_filter = mo.ui.number(
         start=0,
@@ -1031,23 +1119,34 @@ def _(
         value=max_amount_thousands,
         label="Maximum loan amount (thousands of $)",
         full_width=True,
+        on_change=mark_manual_filters_changed,
     )
+
+    def set_manual_industries_and_mark(values):
+        set_manual_industries(values)
+        set_search_draft_changed(True)
+
+    def set_manual_states_and_mark(values):
+        set_manual_states(values)
+        set_search_draft_changed(True)
 
     def submit_manual_search(_):
         set_search_request(
             {
+                "source": "manual",
                 "industries": list(manual_industries()),
                 "states": list(manual_states()),
                 "minimum": minimum_filter.value,
                 "maximum": maximum_filter.value,
             }
         )
+        set_search_draft_changed(False)
 
     industry_control = multi_choice_control(
         mo,
         industry_options,
         manual_industries,
-        set_manual_industries,
+        set_manual_industries_and_mark,
         "industry",
         "Selected industries",
     )
@@ -1055,7 +1154,7 @@ def _(
         mo,
         state_options,
         manual_states,
-        set_manual_states,
+        set_manual_states_and_mark,
         "borrower state",
         "Selected borrower states",
     )
@@ -1069,12 +1168,23 @@ def _(
     )
     manual_search_button = mo.ui.button(
         on_click=submit_manual_search,
-        label="Search",
+        label="Explore this segment",
         kind="success",
         full_width=True,
     )
-    mo.vstack([manual_filter_fields, manual_search_button])
-    return
+    manual_filter_display = mo.vstack(
+        [manual_filter_fields, manual_search_button], gap=0.4
+    )
+    manual_filter_display
+    return (
+        manual_search_button,
+        minimum_filter,
+        maximum_filter,
+        industry_control,
+        state_control,
+        set_manual_industries_and_mark,
+        set_manual_states_and_mark,
+    )
 
 
 @app.cell
@@ -1220,31 +1330,71 @@ def _(con, match_count, params, search_submitted, where_clause):
 
 
 @app.cell
-def _(amount_error, amount_valid, match_count, median_amount, mo, search_submitted):
-    if not search_submitted:
-        search_results = mo.md("Use **Search** or **Apply filters and search** to see matching loans.")
-    elif not amount_valid:
-        search_results = mo.vstack(
-            [
-                mo.md("## Results"),
-                amount_error,
-            ]
+def _(
+    amount_error,
+    amount_valid,
+    industry_options,
+    match_count,
+    median_amount,
+    mo,
+    search_draft_changed,
+    search_submitted,
+    selected_codes,
+    selected_states,
+    high_amount,
+    low_amount,
+):
+    results_items = [
+        mo.md("### Lenders and lending patterns in your segment")
+    ]
+    if search_submitted:
+        labels_by_code = {}
+        for _search_label, _search_code in industry_options.items():
+            labels_by_code[_search_code] = _search_label
+        applied_industries = []
+        for _selected_code in selected_codes:
+            applied_industries.append(
+                labels_by_code.get(_selected_code, str(_selected_code))
+            )
+        industries_text = ", ".join(applied_industries) if applied_industries else "All"
+        states_text = ", ".join(selected_states) if selected_states else "All"
+        low_amount_text = "not set"
+        high_amount_text = "not set"
+        if low_amount is not None:
+            low_amount_text = f"${low_amount:,.0f}"
+        if high_amount is not None:
+            high_amount_text = f"${high_amount:,.0f}"
+        results_items.append(
+            mo.md(
+                f"""
+                **Applied search filters:** Industries: {industries_text};
+                borrower states: {states_text}; loan range:
+                {low_amount_text}–{high_amount_text}.
+                """
+            )
         )
-    elif not match_count:
-        search_results = mo.vstack(
-            [
-                mo.md("## Results"),
+        if search_draft_changed():
+            results_items.append(
                 mo.callout(
-                    "No loans match these filters. Try a different industry, borrower state, or amount range.",
-                    kind="neutral",
-                ),
-            ]
+                    "Draft filters have changed. Submit again to update these results.",
+                    kind="warn",
+                )
+            )
+
+    if not search_submitted:
+        results_body = mo.md(
+            "Use **Explore this segment** or **Apply filters and explore** to see matching loans."
+        )
+    elif not amount_valid:
+        results_body = amount_error
+    elif not match_count:
+        results_body = mo.callout(
+            "No loans match these filters. Try a different industry, borrower state, or amount range.",
+            kind="neutral",
         )
     else:
-        search_results = mo.md(
+        results_body = mo.md(
             f"""
-            ## Results
-
             **{match_count:,} loans** match these filters.
             Median approved loan amount: **${median_amount:,.0f}**.
 
@@ -1254,6 +1404,8 @@ def _(amount_error, amount_valid, match_count, median_amount, mo, search_submitt
             fall into each category.
             """
         )
+    results_items.append(results_body)
+    search_results = mo.vstack(results_items, gap=0.4)
     search_results
     return
 
@@ -1308,7 +1460,7 @@ def _(alt, match_count, mo, search_submitted, top_lenders):
 def _(mo):
     mo.md("""
     ---
-    ## Compare industries
+    ### Industry comparison
 
     Choose two industries you are considering, then compare them using the same
     borrower-state and approved loan amount filters. Search the selectors by
