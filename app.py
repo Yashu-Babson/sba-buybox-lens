@@ -11,6 +11,7 @@ def _():
     import marimo as mo
     import os
     import polars as pl
+    from concurrent.futures import ThreadPoolExecutor
 
     import requests
     from dotenv import load_dotenv
@@ -35,6 +36,7 @@ def _():
 
     load_dotenv()
     openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
+    suggestion_executor = ThreadPoolExecutor(max_workers=1)
 
     return (
         OPENROUTER_MODEL,
@@ -54,6 +56,7 @@ def _():
         multi_choice_control,
         run_market_overview,
         validate_filters,
+        suggestion_executor,
     )
 
 
@@ -77,6 +80,15 @@ def _(mo):
       .sba-overview-title::after { background: #087e8b; border-radius: 2px;
         content: ""; display: block; height: 3px; margin-top: 0.45rem; width: 2.4rem; }
       .sba-overview-intro { color: #405968; margin: 0 0 0.75rem; }
+      marimo-accordion { display: block; background: #f2f7f8; border: 1px solid #d5e4e7;
+        border-radius: 0.45rem; padding: 0.1rem 0.75rem; }
+      marimo-accordion button { color: #12324a; font-weight: 700; width: 100%; }
+      marimo-accordion button svg { color: #087e8b; }
+      marimo-tabs [role="tab"] { border-radius: 0.4rem 0.4rem 0 0; }
+      marimo-tabs [role="tab"][data-state="active"] {
+        background: #e4f2f3; border-bottom: 3px solid #087e8b;
+        color: #12324a; font-weight: 700;
+      }
       @media (max-width: 700px) {
         header[aria-label="SBA 7(a) Buybox Lens"] { padding-top: 3rem; }
         .sba-brand { font-size: 1.65rem; overflow-wrap: anywhere; }
@@ -569,7 +581,9 @@ def _(
         [
             industry_chart if not industry_rankings.is_empty() else mo.md("No industry ranking rows match these filters."),
             mo.hstack([industry_metric_input, industry_limit_input], wrap=True),
-            mo.accordion({"Detailed industry ranking": industry_rankings}),
+            mo.accordion(
+                {"**View detailed industry data**": industry_rankings}
+            ),
         ]
     )
 
@@ -606,7 +620,7 @@ def _(
             state_chart if not state_rankings.is_empty() else mo.md("No state ranking rows match these filters."),
             mo.md("Across all borrower states: retains industry, date, and loan-range filters, but ignores the selected borrower states."),
             mo.hstack([state_metric_input, state_limit_input], wrap=True),
-            mo.accordion({"Detailed state ranking": state_rankings}),
+            mo.accordion({"**View detailed state data**": state_rankings}),
         ]
     )
 
@@ -647,7 +661,7 @@ def _(
     size_panel = mo.vstack(
         [
             size_chart if not loan_size_distribution.is_empty() else mo.md("No loan-size bands match these filters."),
-            mo.accordion({"Detailed loan-size distribution": loan_size_distribution}),
+            mo.accordion({"**View detailed loan-size data**": loan_size_distribution}),
         ],
         gap=0.35,
     )
@@ -683,7 +697,7 @@ def _(
         [
             lender_chart if not lender_rankings.is_empty() else mo.md("No lender ranking rows match these filters."),
             mo.hstack([lender_metric_input, lender_limit_input], wrap=True),
-            mo.accordion({"Detailed lender ranking": lender_rankings}),
+            mo.accordion({"**View detailed lender data**": lender_rankings}),
         ]
     )
     overview_tabs = mo.ui.tabs(
@@ -701,7 +715,7 @@ def _(
         exact_median = f'${overview_summary["median_approved"]:,.0f}'
     exact_summary_details = mo.accordion(
         {
-            "Exact summary values": mo.md(
+            "**View exact summary figures**": mo.md(
                 f"""
                 - Total approved dollars: **${overview_summary["total_approved"]:,.0f}**
                 - Median approved loan: **{exact_median}**
@@ -713,7 +727,7 @@ def _(
     join_counts = overview_results["industry_join_counts"]
     about_data = mo.accordion(
         {
-            "About the data": mo.md(
+            "**Understand the data and limitations**": mo.md(
                 f"""
                 The overview uses the SBA 7(a) FOIA database snapshot dated
                 **{DATA_SNAPSHOT_DATE:%Y-%m-%d}**. All recorded statuses are
@@ -770,7 +784,7 @@ def _(mo):
 
     Describe a business you’re considering—or choose your own filters—to discover recorded lending activity in that segment.
 
-    ### Describe your target business
+    ### 1 · Describe your business
     """)
     return
 
@@ -782,20 +796,74 @@ def _(mo):
     ai_description, set_ai_description = mo.state(
         "", allow_self_loops=True
     )
+    ai_job, set_ai_job = mo.state(None, allow_self_loops=True)
+    ai_proposal, set_ai_proposal = mo.state(None, allow_self_loops=True)
+    ai_error_message, set_ai_error_message = mo.state(
+        None, allow_self_loops=True
+    )
     return (
         ai_description,
+        ai_error_message,
+        ai_job,
+        ai_proposal,
         search_draft_changed,
         search_request,
+        set_ai_error_message,
         set_ai_description,
+        set_ai_job,
+        set_ai_proposal,
         set_search_draft_changed,
         set_search_request,
     )
 
 
 @app.cell
-def _(ai_description, mo, set_ai_description, set_search_draft_changed):
-    def mark_search_draft_changed(_):
+def _(
+    ai_description,
+    ai_proposal,
+    industry_options,
+    mo,
+    openrouter_api_key,
+    search_request,
+    set_ai_description,
+    set_ai_error_message,
+    set_ai_job,
+    set_ai_proposal,
+    set_search_draft_changed,
+    state_options,
+    suggestion_executor,
+    suggest_filters,
+):
+    def update_description(value):
+        set_ai_description(value)
+        if ai_proposal() is not None or search_request() is not None:
+            set_search_draft_changed(True)
+
+    def submit_ai_suggestion(value):
+        description = value.strip() if isinstance(value, str) else ""
+        set_ai_job(None)
+        set_ai_proposal(None)
+        set_ai_error_message(None)
         set_search_draft_changed(True)
+
+        if not description:
+            set_ai_error_message(
+                "Enter a sentence describing the business you want to buy."
+            )
+        elif not openrouter_api_key:
+            set_ai_error_message(
+                "OpenRouter is not configured. Add OPENROUTER_API_KEY to your local "
+                ".env file or your Render environment settings."
+            )
+        else:
+            future = suggestion_executor.submit(
+                suggest_filters,
+                description,
+                openrouter_api_key,
+                list(industry_options.values()),
+                state_options,
+            )
+            set_ai_job((description, future))
 
     def fill_example_one(_):
         set_ai_description(
@@ -816,11 +884,11 @@ def _(ai_description, mo, set_ai_description, set_search_draft_changed):
         rows=3,
         max_length=1000,
         full_width=True,
-        on_change=set_ai_description,
+        on_change=update_description,
     ).form(
-        submit_button_label="Find relevant filters",
+        submit_button_label="Suggest search filters",
         bordered=False,
-        on_change=mark_search_draft_changed,
+        on_change=submit_ai_suggestion,
     )
     example_one_button = mo.ui.button(
         on_click=fill_example_one,
@@ -836,6 +904,9 @@ def _(ai_description, mo, set_ai_description, set_search_draft_changed):
     )
     description_panel = mo.vstack(
         [
+            mo.md(
+                "Describe your business to get suggested filters, or choose filters yourself below."
+            ),
             ai_request_form,
             mo.md("**Examples — choose one to fill the description:**"),
             example_buttons,
@@ -854,6 +925,7 @@ def _(ai_description, mo, set_ai_description, set_search_draft_changed):
         description_panel,
         example_one_button,
         example_two_button,
+        submit_ai_suggestion,
     )
 
 
@@ -864,74 +936,135 @@ def _(description_panel):
 
 
 @app.cell
-def _(mo):
-    manual_industries, set_manual_industries = mo.state(
+def _(max_amount_thousands, min_amount_thousands, mo):
+    search_industries, set_search_industries = mo.state(
         [], allow_self_loops=True
     )
-    manual_states, set_manual_states = mo.state([], allow_self_loops=True)
-    ai_industries, set_ai_industries = mo.state([], allow_self_loops=True)
-    ai_states, set_ai_states = mo.state([], allow_self_loops=True)
+    search_states, set_search_states = mo.state([], allow_self_loops=True)
+    search_minimum, set_search_minimum = mo.state(
+        min_amount_thousands, allow_self_loops=True
+    )
+    search_maximum, set_search_maximum = mo.state(
+        max_amount_thousands, allow_self_loops=True
+    )
     return (
-        ai_industries,
-        ai_states,
-        set_ai_industries,
-        set_ai_states,
-        manual_industries,
-        manual_states,
-        set_manual_industries,
-        set_manual_states,
+        search_industries,
+        search_maximum,
+        search_minimum,
+        search_states,
+        set_search_industries,
+        set_search_maximum,
+        set_search_minimum,
+        set_search_states,
     )
 
 
 @app.cell
 def _(
-    ai_request_form,
+    ai_job,
     mo,
-    openrouter_api_key,
-    requests,
-    set_search_draft_changed,
-    set_ai_industries,
-    set_ai_states,
-    state_options,
-    suggest_filters,
-    industry_options,
 ):
-    ai_suggestion = None
-    ai_error = None
+    if ai_job() is not None:
+        ai_progress_refresh = mo.ui.refresh(default_interval=0.5, label="")
+        ai_progress_refresh_display = ai_progress_refresh.style(
+            {"display": "none"}
+        )
+    else:
+        ai_progress_refresh = None
+        ai_progress_refresh_display = mo.md("")
+    ai_progress_refresh_display
+    return (ai_progress_refresh,)
 
-    if ai_request_form.value is not None:
-        description = ai_request_form.value.strip()
-        if not description:
-            ai_error = "Enter a sentence describing the business you want to buy."
-        elif not openrouter_api_key:
-            ai_error = (
-                "OpenRouter is not configured. Add OPENROUTER_API_KEY to your local "
-                ".env file or your Render environment settings."
+
+@app.cell
+def _(
+    ai_description,
+    ai_error_message,
+    ai_job,
+    ai_progress_refresh,
+    ai_proposal,
+    search_draft_changed,
+    search_request,
+    dollars_to_thousands,
+    max_amount_thousands,
+    min_amount_thousands,
+    mo,
+    openrouter_error_message,
+    requests,
+    set_ai_error_message,
+    set_ai_job,
+    set_ai_proposal,
+    set_search_industries,
+    set_search_maximum,
+    set_search_minimum,
+    set_search_states,
+    set_search_draft_changed,
+):
+    if ai_progress_refresh is not None:
+        refresh_tick = ai_progress_refresh.value
+
+    def suggestion_search_status(has_submitted_search, has_pending_changes):
+        if has_submitted_search and has_pending_changes:
+            return (
+                "Filters changed—your previous results and their applied-filter "
+                "summary remain in place. Click Search with these filters to update them."
             )
-        else:
-            industry_codes = list(industry_options.values())
-            try:
-                ai_suggestion = suggest_filters(
-                    description,
-                    openrouter_api_key,
-                    industry_codes,
-                    state_options,
-                )
-                set_ai_industries(list(ai_suggestion["naics_codes"]))
-                set_search_draft_changed(True)
-                suggested_states = []
-                if ai_suggestion["state"] is not None:
-                    suggested_states.append(ai_suggestion["state"])
-                set_ai_states(suggested_states)
-            except requests.RequestException as error:
-                ai_error = openrouter_error_message(error)
-            except ValueError as error:
-                ai_error = str(error)
+        if has_submitted_search:
+            return (
+                "Your filters have been searched. Results below reflect the applied filters."
+            )
+        return "Your suggested filters are ready. Your search hasn’t run yet."
 
-    if ai_error:
-        ai_status = mo.callout(ai_error, kind="danger")
+    def apply_ai_suggestion_to_draft(suggestion):
+        suggested_states = []
+        if suggestion["state"] is not None:
+            suggested_states.append(suggestion["state"])
+
+        minimum = dollars_to_thousands(suggestion["min_loan_amount"])
+        maximum = dollars_to_thousands(suggestion["max_loan_amount"])
+        if minimum is None:
+            minimum = min_amount_thousands
+        if maximum is None:
+            maximum = max_amount_thousands
+
+        set_search_industries(list(suggestion["naics_codes"]))
+        set_search_states(suggested_states)
+        set_search_minimum(minimum)
+        set_search_maximum(maximum)
+
+    current_job = ai_job()
+    if current_job is not None and current_job[1].done():
+        description, future = current_job
+        try:
+            suggested_filters = future.result()
+        except requests.RequestException as error:
+            set_ai_error_message(openrouter_error_message(error))
+            set_ai_job(None)
+        except ValueError as error:
+            set_ai_error_message(str(error))
+            set_ai_job(None)
+        else:
+            set_ai_proposal(
+                {"description": description, "filters": suggested_filters}
+            )
+            set_ai_error_message(None)
+            apply_ai_suggestion_to_draft(suggested_filters)
+            set_search_draft_changed(True)
+            set_ai_job(None)
+
+    current_proposal = ai_proposal()
+    ai_suggestion = (
+        current_proposal["filters"] if current_proposal is not None else None
+    )
+    if ai_job() is not None:
+        ai_status = mo.callout("Generating suggestions…", kind="info")
+    elif ai_error_message() is not None:
+        ai_status = mo.callout(ai_error_message(), kind="danger")
     elif ai_suggestion is not None:
         warnings = []
+        _status_kind = "success"
+        if search_request() is not None and search_draft_changed():
+            _status_kind = "warn"
         if ai_suggestion["invalid_naics_codes"]:
             warnings.append(
                 f"Ignored {len(ai_suggestion['invalid_naics_codes'])} NAICS code(s) not found in the database."
@@ -939,205 +1072,119 @@ def _(
         if ai_suggestion["invalid_state"] is not None:
             warnings.append("The suggested state is not in the database and was left unselected.")
         if warnings:
-            ai_status = mo.callout(" ".join(warnings), kind="warn")
+            ai_status = mo.vstack(
+                [
+                    mo.callout(
+                        suggestion_search_status(
+                            search_request() is not None,
+                            search_draft_changed(),
+                        ),
+                        kind=_status_kind,
+                    ),
+                    mo.callout(" ".join(warnings), kind="warn"),
+                ]
+            )
         else:
             ai_status = mo.callout(
-                "Review or edit the suggested filters below, then apply them to explore this segment.",
-                kind="success",
+                suggestion_search_status(
+                    search_request() is not None,
+                    search_draft_changed(),
+                ),
+                kind=_status_kind,
             )
     else:
         ai_status = None
-    return ai_status, ai_suggestion
 
-
-@app.cell
-def _(ai_status, ai_suggestion, mo, OPENROUTER_MODEL):
-    ai_status_items = []
-    if ai_status is not None:
-        ai_status_items.append(ai_status)
-    if ai_suggestion is not None:
-        ai_status_items.append(mo.md(f"Model: `{OPENROUTER_MODEL}`"))
-    if ai_status_items:
-        ai_status_display = mo.vstack(ai_status_items)
+    proposal_is_stale = (
+        current_proposal is not None
+        and current_proposal["description"] != ai_description()
+    )
+    if ai_status is not None and proposal_is_stale:
+        ai_status_display = mo.vstack(
+            [
+                ai_status,
+                mo.callout(
+                    "This proposal is for your previous description. Submit the updated description for a new suggestion.",
+                    kind="warn",
+                ),
+            ]
+        )
+    elif ai_status is not None:
+        ai_status_display = ai_status
     else:
         ai_status_display = mo.md("")
-    ai_status_display
-    return
+    return (
+        ai_status_display,
+        ai_suggestion,
+        apply_ai_suggestion_to_draft,
+        proposal_is_stale,
+        suggestion_search_status,
+    )
 
 
 @app.cell
 def _(
     ai_suggestion,
-    dollars_to_thousands,
+    ai_status_display,
+    ai_proposal,
     industry_options,
-    max_amount_thousands,
-    min_amount_thousands,
-    ai_industries,
-    ai_states,
     mo,
-    search_draft_changed,
+    OPENROUTER_MODEL,
+    search_industries,
+    search_maximum,
+    search_minimum,
+    search_states,
     set_search_request,
     set_search_draft_changed,
-    set_ai_industries,
-    set_ai_states,
-    state_options,
-):
-    if ai_suggestion is not None:
-        proposed_min_thousands = dollars_to_thousands(ai_suggestion["min_loan_amount"])
-        proposed_max_thousands = dollars_to_thousands(ai_suggestion["max_loan_amount"])
-
-        if proposed_min_thousands is None:
-            proposed_min_thousands = min_amount_thousands
-        if proposed_max_thousands is None:
-            proposed_max_thousands = max_amount_thousands
-
-        def mark_ai_filters_changed(_value):
-            set_search_draft_changed(True)
-
-        def set_ai_industries_and_mark(values):
-            set_ai_industries(values)
-            set_search_draft_changed(True)
-
-        def set_ai_states_and_mark(values):
-            set_ai_states(values)
-            set_search_draft_changed(True)
-
-        ai_minimum_filter = mo.ui.number(
-            start=0,
-            step=0.001,
-            value=proposed_min_thousands,
-            label="Minimum loan amount (thousands of $)",
-            full_width=True,
-            on_change=mark_ai_filters_changed,
-        )
-        ai_maximum_filter = mo.ui.number(
-            start=0,
-            step=0.001,
-            value=proposed_max_thousands,
-            label="Maximum loan amount (thousands of $)",
-            full_width=True,
-            on_change=mark_ai_filters_changed,
-        )
-
-        def apply_ai_filters(_):
-            set_search_request(
-                {
-                    "source": "AI",
-                    "industries": list(ai_industries()),
-                    "states": list(ai_states()),
-                    "minimum": ai_minimum_filter.value,
-                    "maximum": ai_maximum_filter.value,
-                }
-            )
-            set_search_draft_changed(False)
-
-        ai_industry_control = multi_choice_control(
-            mo,
-            industry_options,
-            ai_industries,
-            set_ai_industries_and_mark,
-            "industry",
-            "Selected industries",
-        )
-        ai_state_control = multi_choice_control(
-            mo,
-            state_options,
-            ai_states,
-            set_ai_states_and_mark,
-            "borrower state",
-            "Selected borrower states",
-        )
-        ai_review_fields = mo.vstack(
-            [
-                mo.md("### Review your search"),
-                ai_industry_control,
-                ai_state_control,
-                ai_minimum_filter,
-                ai_maximum_filter,
-            ]
-        )
-        ai_apply_button = mo.ui.button(
-            on_click=apply_ai_filters,
-            label="Apply filters and explore",
-            kind="success",
-            full_width=True,
-        )
-        ai_review_display = mo.vstack(
-            [ai_review_fields, ai_apply_button],
-            gap=0.4,
-        )
-    else:
-        ai_review_display = None
-    return (ai_review_display,)
-
-
-@app.cell
-def _(ai_review_display, mo):
-    review_items = []
-    if ai_review_display is not None:
-        review_items.append(ai_review_display)
-    review_items.append(mo.md('[Or choose filters yourself](#manual-filters)'))
-    mo.vstack(review_items, gap=0.4)
-    return
-
-
-@app.cell
-def _(mo):
-    mo.Html('<h3 id="manual-filters">Or choose filters yourself</h3>')
-    return
-
-
-@app.cell
-def _(
-    industry_options,
-    max_amount_thousands,
-    min_amount_thousands,
-    manual_industries,
-    manual_states,
+    set_search_industries,
+    set_search_maximum,
+    set_search_minimum,
+    set_search_states,
     multi_choice_control,
-    mo,
-    set_search_request,
-    set_search_draft_changed,
-    set_manual_industries,
-    set_manual_states,
     state_options,
 ):
-    def mark_manual_filters_changed(_value):
+    def set_minimum_and_mark(value):
+        set_search_minimum(value)
+        set_search_draft_changed(True)
+
+    def set_maximum_and_mark(value):
+        set_search_maximum(value)
+        set_search_draft_changed(True)
+
+    def set_industries_and_mark(values):
+        set_search_industries(values)
+        set_search_draft_changed(True)
+
+    def set_states_and_mark(values):
+        set_search_states(values)
         set_search_draft_changed(True)
 
     minimum_filter = mo.ui.number(
         start=0,
         step=0.001,
-        value=min_amount_thousands,
+        value=search_minimum(),
         label="Minimum loan amount (thousands of $)",
         full_width=True,
-        on_change=mark_manual_filters_changed,
+        on_change=set_minimum_and_mark,
     )
     maximum_filter = mo.ui.number(
         start=0,
         step=0.001,
-        value=max_amount_thousands,
+        value=search_maximum(),
         label="Maximum loan amount (thousands of $)",
         full_width=True,
-        on_change=mark_manual_filters_changed,
+        on_change=set_maximum_and_mark,
     )
 
-    def set_manual_industries_and_mark(values):
-        set_manual_industries(values)
-        set_search_draft_changed(True)
-
-    def set_manual_states_and_mark(values):
-        set_manual_states(values)
-        set_search_draft_changed(True)
-
-    def submit_manual_search(_):
+    def submit_search(_):
+        source = "AI" if ai_proposal() is not None else "manual"
         set_search_request(
             {
-                "source": "manual",
-                "industries": list(manual_industries()),
-                "states": list(manual_states()),
-                "minimum": minimum_filter.value,
-                "maximum": maximum_filter.value,
+                "source": source,
+                "industries": list(search_industries()),
+                "states": list(search_states()),
+                "minimum": search_minimum(),
+                "maximum": search_maximum(),
             }
         )
         set_search_draft_changed(False)
@@ -1145,45 +1192,106 @@ def _(
     industry_control = multi_choice_control(
         mo,
         industry_options,
-        manual_industries,
-        set_manual_industries_and_mark,
+        search_industries,
+        set_industries_and_mark,
         "industry",
         "Selected industries",
     )
     state_control = multi_choice_control(
         mo,
         state_options,
-        manual_states,
-        set_manual_states_and_mark,
+        search_states,
+        set_states_and_mark,
         "borrower state",
         "Selected borrower states",
     )
-    manual_filter_fields = mo.vstack(
+    ai_proposal_summary = mo.md("")
+    if ai_suggestion is not None:
+        suggested_industry_labels = []
+        _proposal_labels_by_code = {}
+        for label, _proposal_code in industry_options.items():
+            _proposal_labels_by_code[_proposal_code] = label
+        for _proposal_code in ai_suggestion["naics_codes"]:
+            suggested_industry_labels.append(
+                _proposal_labels_by_code.get(
+                    _proposal_code, str(_proposal_code)
+                )
+            )
+        suggested_industries = (
+            ", ".join(suggested_industry_labels)
+            if suggested_industry_labels
+            else "Not specified"
+        )
+        suggested_states = (
+            ai_suggestion["state"]
+            if ai_suggestion["state"] is not None
+            else "Not specified"
+        )
+        suggested_minimum = ai_suggestion["min_loan_amount"]
+        suggested_maximum = ai_suggestion["max_loan_amount"]
+        suggested_range = "Not specified"
+        if suggested_minimum is not None or suggested_maximum is not None:
+            minimum_text = (
+                f"${suggested_minimum:,.0f}"
+                if suggested_minimum is not None
+                else "not specified"
+            )
+            maximum_text = (
+                f"${suggested_maximum:,.0f}"
+                if suggested_maximum is not None
+                else "not specified"
+            )
+            suggested_range = f"{minimum_text} to {maximum_text}"
+        ai_proposal_summary = mo.md(
+            f"""
+            **Original AI suggestion — industries:** {suggested_industries}<br>
+            **Original AI suggestion — states:** {suggested_states}<br>
+            **Original AI suggestion — loan range:** {suggested_range}
+            """
+        ).style(
+            {
+                "background-color": "#f2f7f8",
+                "border-left": "3px solid #087e8b",
+                "border-radius": "0.35rem",
+                "padding": "0.7rem 0.9rem",
+            }
+        )
+
+    search_button = mo.ui.button(
+        on_click=submit_search,
+        label="Search with these filters",
+        kind="success",
+        full_width=True,
+    )
+    shared_filter_editor = mo.vstack(
         [
+            mo.md("### 2 · Review your filters"),
+            ai_status_display,
+            ai_proposal_summary,
             industry_control,
             state_control,
             minimum_filter,
             maximum_filter,
-        ]
+            search_button,
+            mo.accordion(
+                {
+                    "Technical details": mo.md(
+                        f"OpenRouter model: `{OPENROUTER_MODEL}`"
+                    )
+                }
+            ),
+        ],
+        gap=0.4,
     )
-    manual_search_button = mo.ui.button(
-        on_click=submit_manual_search,
-        label="Explore this segment",
-        kind="success",
-        full_width=True,
-    )
-    manual_filter_display = mo.vstack(
-        [manual_filter_fields, manual_search_button], gap=0.4
-    )
-    manual_filter_display
+    shared_filter_editor
     return (
-        manual_search_button,
-        minimum_filter,
-        maximum_filter,
         industry_control,
-        state_control,
-        set_manual_industries_and_mark,
-        set_manual_states_and_mark,
+        maximum_filter,
+        minimum_filter,
+        search_button,
+        set_industries_and_mark,
+        set_states_and_mark,
+        shared_filter_editor,
     )
 
 
@@ -1345,6 +1453,7 @@ def _(
     low_amount,
 ):
     results_items = [
+        mo.md("### 3 · Explore your results"),
         mo.md("### Lenders and lending patterns in your segment")
     ]
     if search_submitted:
@@ -1383,7 +1492,7 @@ def _(
 
     if not search_submitted:
         results_body = mo.md(
-            "Use **Explore this segment** or **Apply filters and explore** to see matching loans."
+            "Use **Search with these filters** to see matching loans."
         )
     elif not amount_valid:
         results_body = amount_error

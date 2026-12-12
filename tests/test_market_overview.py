@@ -1,5 +1,6 @@
 import unittest
 from datetime import date
+from unittest.mock import patch
 
 import duckdb
 
@@ -316,21 +317,158 @@ class MarketOverviewTests(unittest.TestCase):
         self.assertIn("manufacturing business in California", definitions["ai_description"]())
         self.assertIsNone(definitions["ai_request_form"].value)
 
-    def test_manual_search_keeps_submitted_snapshot_and_flags_draft_edits(self):
-        _, definitions = app.run()
-        first_code = next(iter(definitions["industry_options"].values()))
-        definitions["set_manual_industries_and_mark"]([first_code])
-        definitions["set_manual_states_and_mark"](["MA"])
+    def test_presentation_uses_discoverable_overview_and_three_search_steps(self):
+        outputs, definitions = app.run()
+        rendered_text = "\n".join(
+            getattr(output, "text", "") for output in outputs
+        )
 
-        definitions["manual_search_button"]._update(1)
+        self.assertIn("Suggest search filters", definitions["ai_request_form"].text)
+        for label in (
+            "1 · Describe your business",
+            "2 · Review your filters",
+            "3 · Explore your results",
+            "View exact summary figures",
+            "Understand the data and limitations",
+            "View detailed industry data",
+        ):
+            self.assertIn(label, rendered_text)
+        self.assertIn(
+            "Describe your business to get suggested filters, or choose filters yourself below.",
+            definitions["description_panel"].text,
+        )
+        self.assertEqual(
+            definitions["shared_filter_editor"].text.count(
+                "Search with these filters"
+            ),
+            1,
+        )
+
+    def test_ai_submission_replaces_proposal_without_running_live_request(self):
+        suggestion = {
+            "naics_codes": [238220],
+            "state": "MA",
+            "min_loan_amount": 2_000_000,
+            "max_loan_amount": 4_000_000,
+            "invalid_naics_codes": [],
+            "invalid_state": None,
+        }
+        with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-placeholder"}):
+            with patch("ai_filters.suggest_filters", return_value=suggestion) as mocked:
+                _, definitions = app.run()
+                previous_search = {
+                    "source": "manual",
+                    "industries": [238220],
+                    "states": ["MA"],
+                    "minimum": 2_000,
+                    "maximum": 4_000,
+                }
+                definitions["set_search_request"](previous_search)
+                definitions["set_ai_proposal"](
+                    {"description": "older description", "filters": suggestion}
+                )
+                definitions["set_search_industries"]([1001])
+                definitions["set_search_states"](["CA"])
+                definitions["set_search_minimum"](500)
+                definitions["set_search_maximum"](600)
+
+                definitions["submit_ai_suggestion"](
+                    "A new business description in Massachusetts."
+                )
+                description, future = definitions["ai_job"]()
+                self.assertEqual(
+                    description,
+                    "A new business description in Massachusetts.",
+                )
+                self.assertEqual(future.result(timeout=2), suggestion)
+                mocked.assert_called_once()
+                self.assertIsNone(definitions["ai_proposal"]())
+                self.assertEqual(definitions["search_request"](), previous_search)
+                self.assertEqual(definitions["search_industries"](), [1001])
+                self.assertEqual(definitions["search_states"](), ["CA"])
+
+                definitions["apply_ai_suggestion_to_draft"](suggestion)
+                definitions["set_ai_proposal"](
+                    {
+                        "description": "A new business description in Massachusetts.",
+                        "filters": suggestion,
+                    }
+                )
+                self.assertEqual(definitions["search_industries"](), [238220])
+                self.assertEqual(definitions["search_states"](), ["MA"])
+                self.assertEqual(definitions["search_minimum"](), 2_000)
+                self.assertEqual(definitions["search_maximum"](), 4_000)
+                self.assertEqual(
+                    definitions["shared_filter_editor"].text.count(
+                        "Search with these filters"
+                    ),
+                    1,
+                )
+                definitions["search_button"]._update(1)
+                ai_submitted = definitions["search_request"]()
+                self.assertEqual(ai_submitted["source"], "AI")
+                self.assertEqual(ai_submitted["industries"], [238220])
+                self.assertEqual(ai_submitted["states"], ["MA"])
+                self.assertEqual(ai_submitted["minimum"], 2_000)
+                self.assertEqual(ai_submitted["maximum"], 4_000)
+                self.assertIn(
+                    "Your filters have been searched",
+                    definitions["suggestion_search_status"](True, False),
+                )
+                pending_message = definitions["suggestion_search_status"](
+                    True, True
+                )
+                self.assertIn("previous results", pending_message)
+                self.assertIn("applied-filter summary", pending_message)
+                self.assertIn(
+                    "Your suggested filters are ready",
+                    definitions["suggestion_search_status"](False, False),
+                )
+
+                definitions["set_industries_and_mark"]([1001])
+                self.assertEqual(definitions["search_request"](), ai_submitted)
+                self.assertTrue(definitions["search_draft_changed"]())
+                definitions["suggestion_executor"].shutdown(wait=True)
+
+    def test_shared_editor_supports_manual_search_without_ai(self):
+        _, definitions = app.run()
+        first_label, first_code = next(iter(definitions["industry_options"].items()))
+        industry_dropdown = find_elements(
+            definitions["industry_control"], "marimo-dropdown"
+        )[0]
+        state_dropdown = find_elements(
+            definitions["state_control"], "marimo-dropdown"
+        )[0]
+        industry_dropdown._update([first_label])
+        state_dropdown._update(["MA"])
+        self.assertEqual(definitions["search_industries"](), [first_code])
+        self.assertEqual(definitions["search_states"](), ["MA"])
+        definitions["minimum_filter"]._update(2_000)
+        definitions["maximum_filter"]._update(4_000)
+
+        self.assertIn("Selected industries", definitions["shared_filter_editor"].text)
+        self.assertIn(
+            "Selected borrower states",
+            definitions["shared_filter_editor"].text,
+        )
+        self.assertEqual(
+            definitions["shared_filter_editor"].text.count(
+                "Search with these filters"
+            ),
+            1,
+        )
+        self.assertNotIn("Manual filters", definitions["shared_filter_editor"].text)
+        definitions["search_button"]._update(1)
         submitted = definitions["search_request"]()
         self.assertEqual(submitted["source"], "manual")
         self.assertEqual(submitted["industries"], [first_code])
         self.assertEqual(submitted["states"], ["MA"])
+        self.assertEqual(submitted["minimum"], 2_000)
+        self.assertEqual(submitted["maximum"], 4_000)
         self.assertFalse(definitions["search_draft_changed"]())
 
         second_code = list(definitions["industry_options"].values())[1]
-        definitions["set_manual_industries_and_mark"]([first_code, second_code])
+        definitions["set_industries_and_mark"]([first_code, second_code])
         self.assertEqual(definitions["search_request"](), submitted)
         self.assertTrue(definitions["search_draft_changed"]())
 
