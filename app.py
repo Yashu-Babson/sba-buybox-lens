@@ -27,12 +27,18 @@ def _():
         thousands_to_dollars,
     )
     from selection_controls import multi_choice_control
+    from market_overview import (
+        DATA_SNAPSHOT_DATE,
+        run_market_overview,
+        validate_filters,
+    )
 
     load_dotenv()
     openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
 
     return (
         OPENROUTER_MODEL,
+        DATA_SNAPSHOT_DATE,
         alt,
         compare_industry,
         compare_status_labels,
@@ -46,6 +52,8 @@ def _():
         suggest_filters,
         thousands_to_dollars,
         multi_choice_control,
+        run_market_overview,
+        validate_filters,
     )
 
 
@@ -54,15 +62,678 @@ def _(mo):
     mo.md("""
     # SBA 7(a) Buybox lens
 
-    Describe your target business for suggested filters, or choose the filters
-    yourself to see how SBA 7(a) lending looks for that slice.
+    Explore recorded SBA 7(a) lending activity nationally, then describe your
+    target business or choose filters to inspect a specific slice.
     """)
+    return
+
+
+@app.cell
+def _(duckdb):
+    # Read-only: this notebook only looks at db/database.duckdb, never writes to it.
+    # Leave memory for Python and the web server on Render's 512 MB free instance.
+    con = duckdb.connect(
+        "db/database.duckdb",
+        read_only=True,
+        config={"memory_limit": "256MB", "threads": "1"},
+    )
+
+    industry_rows = con.execute(
+        """
+        SELECT NaicsCode, NaicsDescription
+        FROM industries
+        WHERE NaicsDescription IS NOT NULL
+        ORDER BY NaicsDescription
+        """
+    ).fetchall()
+    # dict maps the dropdown label a person reads to the NAICS code SQL needs.
+    industry_options = {f"{desc} ({code})": code for code, desc in industry_rows}
+
+    state_options = [
+        row[0]
+        for row in con.execute(
+            "SELECT DISTINCT BorrState FROM loans WHERE BorrState IS NOT NULL ORDER BY BorrState"
+        ).fetchall()
+    ]
+
+    min_amount, max_amount = con.execute(
+        "SELECT MIN(GrossApproval), MAX(GrossApproval) FROM loans"
+    ).fetchone()
+    min_approval_date, max_approval_date = con.execute(
+        "SELECT MIN(ApprovalDate), MAX(ApprovalDate) FROM loans"
+    ).fetchone()
+    min_amount, max_amount = int(min_amount), int(max_amount)
+    # the inputs are typed in thousands of dollars, so divide the dollar bounds by 1,000.
+    min_amount_thousands = min_amount / 1000
+    max_amount_thousands = max_amount / 1000
+    return (
+        con,
+        industry_options,
+        max_approval_date,
+        max_amount_thousands,
+        min_approval_date,
+        min_amount_thousands,
+        state_options,
+    )
+
+
+@app.cell
+def _(mo):
+    mo.md("""
+    ---
+    ## Market overview
+
+    The national overview appears immediately. Empty industry or borrower-state
+    selections mean **all**. Editing filters keeps the current results until you
+    click **Update overview**.
+
+    All recorded loan statuses are included: paid in full, cancelled, charged
+    off, committed, and exempt. These are counts of recorded lending activity;
+    they do not establish approval odds, lender preference, or industry
+    attractiveness. State totals also reflect market size.
+    """)
+    return
+
+
+@app.cell
+def _(
+    max_approval_date,
+    max_amount_thousands,
+    min_approval_date,
+    min_amount_thousands,
+    mo,
+    thousands_to_dollars,
+):
+    overview_default_filters = {
+        "start_date": min_approval_date,
+        "end_date": max_approval_date,
+        "industries": [],
+        "states": [],
+        "minimum": thousands_to_dollars(min_amount_thousands),
+        "maximum": thousands_to_dollars(max_amount_thousands),
+    }
+    overview_applied_filters, set_overview_applied_filters = mo.state(
+        overview_default_filters
+    )
+    overview_dates, set_overview_dates = mo.state(
+        (min_approval_date, max_approval_date), allow_self_loops=True
+    )
+    overview_industries, set_overview_industries = mo.state(
+        [], allow_self_loops=True
+    )
+    overview_states, set_overview_states = mo.state(
+        [], allow_self_loops=True
+    )
+    overview_minimum, set_overview_minimum = mo.state(
+        min_amount_thousands, allow_self_loops=True
+    )
+    overview_maximum, set_overview_maximum = mo.state(
+        max_amount_thousands, allow_self_loops=True
+    )
+    overview_update_error, set_overview_update_error = mo.state(None)
+    return (
+        overview_applied_filters,
+        overview_dates,
+        overview_default_filters,
+        overview_industries,
+        overview_maximum,
+        overview_minimum,
+        overview_states,
+        overview_update_error,
+        set_overview_applied_filters,
+        set_overview_dates,
+        set_overview_industries,
+        set_overview_maximum,
+        set_overview_minimum,
+        set_overview_states,
+        set_overview_update_error,
+    )
+
+
+@app.cell
+def _(
+    industry_options,
+    max_approval_date,
+    max_amount_thousands,
+    min_approval_date,
+    min_amount_thousands,
+    mo,
+    multi_choice_control,
+    overview_dates,
+    overview_industries,
+    overview_maximum,
+    overview_minimum,
+    overview_states,
+    set_overview_applied_filters,
+    set_overview_dates,
+    set_overview_industries,
+    set_overview_maximum,
+    set_overview_minimum,
+    set_overview_states,
+    set_overview_update_error,
+    overview_default_filters,
+    state_options,
+    thousands_to_dollars,
+    validate_filters,
+):
+    def update_dates(value):
+        set_overview_dates(value)
+
+    def apply_overview(_):
+        draft_filters = {
+            "start_date": overview_dates()[0],
+            "end_date": overview_dates()[1],
+            "industries": list(overview_industries()),
+            "states": list(overview_states()),
+            "minimum": thousands_to_dollars(overview_minimum()),
+            "maximum": thousands_to_dollars(overview_maximum()),
+        }
+        error = validate_filters(draft_filters)
+        set_overview_update_error(error)
+        if error is None:
+            set_overview_applied_filters(draft_filters)
+
+    def reset_overview(_):
+        set_overview_dates((min_approval_date, max_approval_date))
+        set_overview_industries([])
+        set_overview_states([])
+        set_overview_minimum(min_amount_thousands)
+        set_overview_maximum(max_amount_thousands)
+        set_overview_update_error(None)
+        set_overview_applied_filters(dict(overview_default_filters))
+
+    overview_date_input = mo.ui.date_range(
+        start=min_approval_date,
+        stop=max_approval_date,
+        value=overview_dates(),
+        label="Approval date range",
+        full_width=True,
+        on_change=update_dates,
+    )
+    overview_industry_control = multi_choice_control(
+        mo,
+        industry_options,
+        overview_industries,
+        set_overview_industries,
+        "industry",
+        "Selected industries (empty means all)",
+    )
+    overview_state_control = multi_choice_control(
+        mo,
+        state_options,
+        overview_states,
+        set_overview_states,
+        "borrower state",
+        "Selected borrower states (empty means all)",
+    )
+    overview_minimum_input = mo.ui.number(
+        start=0,
+        stop=max_amount_thousands,
+        step=0.001,
+        value=overview_minimum(),
+        label="Minimum approved loan amount (thousands of $)",
+        full_width=True,
+        on_change=set_overview_minimum,
+    )
+    overview_maximum_input = mo.ui.number(
+        start=0,
+        stop=max_amount_thousands,
+        step=0.001,
+        value=overview_maximum(),
+        label="Maximum approved loan amount (thousands of $)",
+        full_width=True,
+        on_change=set_overview_maximum,
+    )
+    overview_update_button = mo.ui.button(
+        on_click=apply_overview,
+        label="Update overview",
+        kind="success",
+    )
+    overview_reset_button = mo.ui.button(
+        on_click=reset_overview,
+        label="Reset filters",
+    )
+
+    industry_metric_input = mo.ui.radio(
+        options=["Loan count", "Total approved dollars"],
+        value="Loan count",
+        inline=True,
+        label="Rank industries by",
+    )
+    industry_limit_input = mo.ui.radio(
+        options=["10", "20"],
+        value="10",
+        inline=True,
+        label="Show top",
+    )
+    state_metric_input = mo.ui.radio(
+        options=["Loan count", "Total approved dollars"],
+        value="Loan count",
+        inline=True,
+        label="Rank states by",
+    )
+    state_limit_input = mo.ui.radio(
+        options=["10", "20"],
+        value="10",
+        inline=True,
+        label="Show top",
+    )
+    lender_metric_input = mo.ui.radio(
+        options=["Loan count", "Total approved dollars"],
+        value="Loan count",
+        inline=True,
+        label="Rank lenders by",
+    )
+    lender_limit_input = mo.ui.radio(
+        options=["10", "20"],
+        value="10",
+        inline=True,
+        label="Show top",
+    )
+    overview_controls = mo.vstack(
+        [
+            overview_date_input,
+            overview_industry_control,
+            overview_state_control,
+            mo.hstack(
+                [overview_minimum_input, overview_maximum_input],
+                widths="equal",
+                wrap=True,
+            ),
+            mo.hstack([overview_update_button, overview_reset_button]),
+            mo.md("### Ranking display options"),
+            mo.vstack(
+                [
+                    mo.hstack([industry_metric_input, industry_limit_input], wrap=True),
+                    mo.hstack([state_metric_input, state_limit_input], wrap=True),
+                    mo.hstack([lender_metric_input, lender_limit_input], wrap=True),
+                ]
+            ),
+        ]
+    )
+    return (
+        industry_limit_input,
+        industry_metric_input,
+        lender_limit_input,
+        lender_metric_input,
+        overview_controls,
+        state_limit_input,
+        state_metric_input,
+    )
+
+
+@app.cell
+def _(overview_controls):
+    overview_controls
+    return
+
+
+@app.cell
+def _(
+    industry_options,
+    overview_applied_filters,
+    overview_dates,
+    overview_industries,
+    overview_maximum,
+    overview_minimum,
+    overview_states,
+    overview_update_error,
+    mo,
+    thousands_to_dollars,
+):
+    applied_overview_filters = overview_applied_filters()
+    draft_overview_filters = {
+        "start_date": overview_dates()[0],
+        "end_date": overview_dates()[1],
+        "industries": list(overview_industries()),
+        "states": list(overview_states()),
+        "minimum": thousands_to_dollars(overview_minimum()),
+        "maximum": thousands_to_dollars(overview_maximum()),
+    }
+    industry_labels_by_code = {
+        code: label for label, code in industry_options.items()
+    }
+    applied_industry_labels = []
+    for code in applied_overview_filters["industries"]:
+        applied_industry_labels.append(
+            industry_labels_by_code.get(code, str(code))
+        )
+    applied_industries_text = (
+        ", ".join(applied_industry_labels) if applied_industry_labels else "All"
+    )
+    applied_states_text = (
+        ", ".join(applied_overview_filters["states"])
+        if applied_overview_filters["states"]
+        else "All"
+    )
+    applied_filters_display = mo.md(
+        f"""
+        **Applied filters:** Approval dates {applied_overview_filters["start_date"]:%Y-%m-%d}
+        to {applied_overview_filters["end_date"]:%Y-%m-%d}; industries
+        {applied_industries_text}; borrower states {applied_states_text};
+        approved loan amounts ${applied_overview_filters["minimum"]:,.0f}
+        to ${applied_overview_filters["maximum"]:,.0f}.
+
+        **Data snapshot:** {DATA_SNAPSHOT_DATE:%Y-%m-%d}. Lenders are counted
+        by distinct source `BankName` values; different source names for one
+        institution are counted separately.
+        """
+    )
+    if overview_update_error() is not None:
+        overview_filter_notice = mo.callout(
+            overview_update_error(), kind="danger"
+        )
+    elif draft_overview_filters != applied_overview_filters:
+        overview_filter_notice = mo.callout(
+            "Filters changed—click Update overview.", kind="warn"
+        )
+    else:
+        overview_filter_notice = mo.md("")
+    overview_filter_context = mo.vstack(
+        [applied_filters_display, overview_filter_notice]
+    )
+    overview_filter_context
+    return
+
+
+@app.cell
+def _(
+    con,
+    industry_limit_input,
+    industry_metric_input,
+    lender_limit_input,
+    lender_metric_input,
+    overview_applied_filters,
+    run_market_overview,
+    state_limit_input,
+    state_metric_input,
+):
+    overview_results = run_market_overview(
+        con,
+        overview_applied_filters(),
+        industry_metric_input.value,
+        int(industry_limit_input.value),
+        state_metric_input.value,
+        int(state_limit_input.value),
+        lender_metric_input.value,
+        int(lender_limit_input.value),
+    )
+    if (
+        overview_results["industry_join_counts"]["before_join"]
+        != overview_results["industry_join_counts"]["after_join"]
+    ):
+        raise RuntimeError(
+            "The industry lookup join changed the number of matching loans."
+        )
+    return (overview_results,)
+
+
+@app.cell
+def _(
+    alt,
+    industry_metric_input,
+    lender_metric_input,
+    mo,
+    overview_results,
+    state_metric_input,
+):
+    overview_summary = overview_results["summary"]
+    overview_summary_cards = mo.hstack(
+        [
+            mo.stat(f'{overview_summary["loan_count"]:,}', label="Loans"),
+            mo.stat(
+                f'${overview_summary["total_approved"]:,.0f}',
+                label="Total approved dollars",
+            ),
+            mo.stat(
+                "—"
+                if overview_summary["median_approved"] is None
+                else f'${overview_summary["median_approved"]:,.0f}',
+                label="Median approved loan",
+            ),
+            mo.stat(
+                f'{overview_summary["lender_count"]:,}',
+                label="Distinct lenders",
+            ),
+        ],
+        widths="equal",
+        wrap=True,
+    )
+    if overview_summary["loan_count"] == 0:
+        overview_empty_message = mo.callout(
+            "No loans match the applied overview filters. Change the filters and click Update overview.",
+            kind="neutral",
+        )
+    else:
+        overview_empty_message = mo.md("")
+
+    industry_rankings = overview_results["industry_rankings"]
+    state_rankings = overview_results["state_rankings"]
+    lender_rankings = overview_results["lender_rankings"]
+    loan_size_distribution = overview_results["loan_size_distribution"]
+    ranking_metrics = {
+        "Loan count": ("Loan count", "Number of loans", None),
+        "Total approved dollars": (
+            "Total approved dollars",
+            "Approved dollars",
+            alt.Axis(format="$,.2s"),
+        ),
+    }
+    industry_metric = industry_metric_input.value
+    industry_field, industry_axis_title, industry_axis = ranking_metrics[
+        industry_metric
+    ]
+    state_metric = state_metric_input.value
+    state_field, state_axis_title, state_axis = ranking_metrics[state_metric]
+    lender_metric = lender_metric_input.value
+    lender_field, lender_axis_title, lender_axis = ranking_metrics[lender_metric]
+
+    overview_charts = []
+    if not industry_rankings.is_empty():
+        industry_chart = (
+            alt.Chart(industry_rankings)
+            .mark_bar()
+            .encode(
+                x=alt.X(
+                    f"{industry_field}:Q",
+                    title=industry_axis_title,
+                    axis=industry_axis,
+                ),
+                y=alt.Y("Industry:N", sort="-x", title="Industry"),
+                tooltip=[
+                    "NAICS code:N",
+                    "Industry:N",
+                    "Loan count:Q",
+                    "Total approved dollars:Q",
+                    "Median loan size:Q",
+                ],
+            )
+            .properties(
+                title=f"Industry ranking by {industry_metric.lower()}",
+                width=680,
+                height=max(240, industry_rankings.height * 22),
+            )
+        )
+        overview_charts.append(
+            mo.vstack(
+                [
+                    mo.md("### Industry rankings"),
+                    industry_chart,
+                    industry_rankings,
+                ]
+            )
+        )
+    else:
+        overview_charts.append(
+            mo.vstack(
+                [
+                    mo.md("### Industry rankings"),
+                    mo.md("No industry ranking rows match these filters."),
+                    industry_rankings,
+                ]
+            )
+        )
+
+    if not state_rankings.is_empty():
+        state_chart = (
+            alt.Chart(state_rankings)
+            .mark_bar()
+            .encode(
+                x=alt.X(
+                    f"{state_field}:Q",
+                    title=state_axis_title,
+                    axis=state_axis,
+                ),
+                y=alt.Y("Borrower state:N", sort="-x", title="Borrower state"),
+                tooltip=[
+                    "Borrower state:N",
+                    "Loan count:Q",
+                    "Total approved dollars:Q",
+                    "Median loan size:Q",
+                    "Lender count:Q",
+                ],
+            )
+            .properties(
+                title=f"Across all borrower states by {state_metric.lower()}",
+                width=680,
+                height=max(240, state_rankings.height * 22),
+            )
+        )
+        overview_charts.append(
+            mo.vstack(
+                [
+                    mo.md("### State rankings — Across all borrower states"),
+                    mo.md(
+                        "Uses the applied industry, approval-date, and loan-amount "
+                        "filters; ignores the selected borrower-state filter."
+                    ),
+                    state_chart,
+                    state_rankings,
+                ]
+            )
+        )
+    else:
+        overview_charts.append(
+            mo.vstack(
+                [
+                    mo.md("### State rankings — Across all borrower states"),
+                    mo.md(
+                        "Uses the applied industry, approval-date, and loan-amount "
+                        "filters; ignores the selected borrower-state filter."
+                    ),
+                    mo.md("No state ranking rows match these filters."),
+                    state_rankings,
+                ]
+            )
+        )
+
+    if not loan_size_distribution.is_empty():
+        size_chart = (
+            alt.Chart(loan_size_distribution)
+            .mark_bar()
+            .encode(
+                x=alt.X("Loan count:Q", title="Number of loans"),
+                y=alt.Y(
+                    "Approved loan amount band:N",
+                    sort=[
+                        "Under $150,000",
+                        "$150,000 to under $350,000",
+                        "$350,000 to under $750,000",
+                        "$750,000 to under $1,500,000",
+                        "$1,500,000 to under $3,000,000",
+                        "$3,000,000 and over",
+                    ],
+                    title="Approved loan amount",
+                ),
+                tooltip=[
+                    "Approved loan amount band:N",
+                    "Loan count:Q",
+                    "Total approved dollars:Q",
+                ],
+            )
+            .properties(
+                title="Loan-size distribution",
+                width=680,
+                height=220,
+            )
+        )
+        overview_charts.append(
+            mo.vstack(
+                [
+                    mo.md("### Loan-size distribution"),
+                    size_chart,
+                    loan_size_distribution,
+                ]
+            )
+        )
+    else:
+        overview_charts.append(
+            mo.vstack(
+                [
+                    mo.md("### Loan-size distribution"),
+                    loan_size_distribution,
+                ]
+            )
+        )
+
+    if not lender_rankings.is_empty():
+        lender_chart = (
+            alt.Chart(lender_rankings)
+            .mark_bar()
+            .encode(
+                x=alt.X(
+                    f"{lender_field}:Q",
+                    title=lender_axis_title,
+                    axis=lender_axis,
+                ),
+                y=alt.Y("Lender:N", sort="-x", title="Lender"),
+                tooltip=[
+                    "Lender:N",
+                    "Loan count:Q",
+                    "Total approved dollars:Q",
+                    "Median loan size:Q",
+                ],
+            )
+            .properties(
+                title=f"Lender ranking by {lender_metric.lower()}",
+                width=680,
+                height=max(240, lender_rankings.height * 22),
+            )
+        )
+        overview_charts.append(
+            mo.vstack(
+                [
+                    mo.md("### Lender rankings"),
+                    lender_chart,
+                    lender_rankings,
+                ]
+            )
+        )
+    else:
+        overview_charts.append(
+            mo.vstack(
+                [
+                    mo.md("### Lender rankings"),
+                    mo.md("No lender ranking rows match these filters."),
+                    lender_rankings,
+                ]
+            )
+        )
+
+    mo.vstack(
+        [
+            overview_summary_cards,
+            overview_empty_message,
+            *overview_charts,
+        ]
+    )
     return
 
 
 @app.cell
 def _(mo):
     mo.md("""
+    ---
     ## Suggest filters with AI
 
     The suggestion is a starting point. Review and edit the NAICS codes, state,
@@ -100,50 +771,6 @@ def _(mo, set_search_request):
 def _(ai_request_form):
     ai_request_form
     return
-
-
-@app.cell
-def _(duckdb):
-    # Read-only: this notebook only looks at db/database.duckdb, never writes to it.
-    # Leave memory for Python and the web server on Render's 512 MB free instance.
-    con = duckdb.connect(
-        "db/database.duckdb",
-        read_only=True,
-        config={"memory_limit": "256MB", "threads": "1"},
-    )
-
-    industry_rows = con.execute(
-        """
-        SELECT NaicsCode, NaicsDescription
-        FROM industries
-        WHERE NaicsDescription IS NOT NULL
-        ORDER BY NaicsDescription
-        """
-    ).fetchall()
-    # dict maps the dropdown label a person reads to the NAICS code SQL needs.
-    industry_options = {f"{desc} ({code})": code for code, desc in industry_rows}
-
-    state_options = [
-        row[0]
-        for row in con.execute(
-            "SELECT DISTINCT BorrState FROM loans WHERE BorrState IS NOT NULL ORDER BY BorrState"
-        ).fetchall()
-    ]
-
-    min_amount, max_amount = con.execute(
-        "SELECT MIN(GrossApproval), MAX(GrossApproval) FROM loans"
-    ).fetchone()
-    min_amount, max_amount = int(min_amount), int(max_amount)
-    # the inputs are typed in thousands of dollars, so divide the dollar bounds by 1,000.
-    min_amount_thousands = min_amount / 1000
-    max_amount_thousands = max_amount / 1000
-    return (
-        con,
-        industry_options,
-        max_amount_thousands,
-        min_amount_thousands,
-        state_options,
-    )
 
 
 @app.cell

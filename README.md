@@ -6,7 +6,9 @@ Who will use it: A searcher who wants to buy a small business and is drafting a 
 
 What they type: One sentence describing their target industry, location, and desired SBA loan amount, for example “HVAC or plumbing services in Massachusetts, seeking an SBA loan around $3M.”
 
-What they see: Before entering filters, a market overview using the existing SBA database: summary lending metrics, industry rankings by loan count or total approved dollars, loan-size distribution, and lender rankings. They can then review the app's interpretation of their target sentence as adjustable filters and see the matching results: number of loans, typical loan size, most active lenders, recorded loan statuses, with any charge-off share clearly defined by approval year, plus one chart.
+What they see: First, a national market overview appears immediately, with controls for approval-date range, multiple industries and borrower states, and approved-loan amount range. **Update overview** applies those filters while leaving existing results visible until submission; **Reset filters** restores the national defaults. The overview includes summary cards, industry and lender rankings by loan count or total approved dollars, state rankings across all borrower states, and loan-size distribution. Empty industry or state selections mean all values. State rankings retain the selected industry, date, and loan-amount filters but intentionally compare every borrower state. Rankings include median loan size; state rankings also include lender count. Counts of recorded loans and lenders describe observed SBA lending activity, not approval odds, lender preference, or industry attractiveness; state totals also reflect market size. All included loan statuses follow the current search rules.
+
+After the overview, a searcher can review the AI interpretation of their target sentence as adjustable filters or choose filters manually, then see the matching results: number of loans, typical loan size, most active lenders, recorded loan statuses, with any charge-off share clearly defined by approval year, plus one chart. A separate section compares two industries using shared state and loan-amount filters.
 
 The real data: The SBA 7(a) FOIA file covering FY2020 to the present, published at https://data.sba.gov/dataset/7a-504-foia. My Python script will download and clean the data, keep the columns needed, and load it into a DuckDB database file at db/database.duckdb. I will use the accompanying data dictionary to confirm field definitions and record the downloaded snapshot date.
 
@@ -27,6 +29,12 @@ How people will access it: A public marimo app deployed on Render, with setup in
 3. `uv run python db/download_data.py` to download the SBA source files into `db/data/` (not committed).
 4. `uv run python db/build.py` to build `db/database.duckdb` from those files (not committed).
 5. `uv run marimo run app.py` to run the app, or `uv run marimo edit app.py` to edit it.
+
+The app opens with a national market overview before the AI and manual search sections. By default it uses every available approval date, industry, borrower state, and loan amount. Empty industry or state selections mean all values. Choose filters and click **Update overview** to apply them; the current results remain in place while you edit. **Reset filters** restores the national defaults. The selected minimum and maximum amounts are entered in thousands of dollars.
+
+The overview shows loan count, total approved dollars, median approved loan amount, and distinct lender count; industry, state, and lender rankings; and loan-size bands with non-overlapping boundaries. Each ranking can be sorted by loan count or total approved dollars and limited to the top 10 or top 20. State rankings intentionally compare all borrower states, ignoring the selected borrower-state filter while retaining the selected industries, dates, and loan range.
+
+The source snapshot is dated 2026-09-30. Loan and dollar totals include every recorded status: `P I F` (paid in full), `CANCLD` (cancelled), `CHGOFF` (charged off), `COMMIT` (committed/undisbursed), and `EXEMPT` (outcome not yet public). These figures describe recorded lending activity, not approval odds, lender preference, or industry attractiveness. State totals also reflect market size. A lender is counted by the exact source `BankName` value; distinct names for the same institution are counted separately.
 
 For an AI-assisted search, submit a one-sentence target description, review or edit the proposed filters, then click **Apply filters and search**. To search manually, choose the filters and click **Search**. Search results appear below the controls after submission.
 
@@ -56,7 +64,7 @@ OPENROUTER_API_KEY=your_real_key_here
 
 Enter the real key only in `.env`, which Git ignores; do not put it in `.env.example` or commit it. The app loads `.env` automatically. On Render, add `OPENROUTER_API_KEY` under the service's environment settings instead of uploading a `.env` file. Manual filters still work if the key is missing or OpenRouter is unavailable.
 
-The live OpenRouter filter test uses a Massachusetts plumbing/HVAC search for SBA loans from $2 million to $4 million. The model and account response are documented after verifying the configured model; automated request tests use mocked responses.
+Live OpenRouter testing is still pending. The planned example is a Massachusetts plumbing/HVAC search for SBA loans from $2 million to $4 million; automated request tests use mocked responses.
 
 ## Compare two industries
 

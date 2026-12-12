@@ -1,0 +1,280 @@
+import unittest
+from datetime import date
+
+import duckdb
+
+from app import app
+from market_overview import (
+    fetch_industry_rankings,
+    fetch_lender_rankings,
+    fetch_loan_size_distribution,
+    fetch_state_rankings,
+    fetch_summary,
+    run_market_overview,
+    validate_filters,
+)
+
+
+def find_elements(container, component_name):
+    found = []
+    if getattr(container, "_name", None) == component_name:
+        found.append(container)
+    if hasattr(container, "_live_children"):
+        for child in container._live_children:
+            found.extend(find_elements(child, component_name))
+    return found
+
+
+def find_button(container, label):
+    for button in find_elements(container, "marimo-button"):
+        if label in button.text:
+            return button
+    raise AssertionError(f"Button not found: {label}")
+
+
+class MarketOverviewTests(unittest.TestCase):
+    def setUp(self):
+        self.con = duckdb.connect(":memory:")
+        self.con.execute(
+            """
+            CREATE TABLE loans (
+                NaicsCode BIGINT,
+                BorrState VARCHAR,
+                BankName VARCHAR,
+                GrossApproval DOUBLE,
+                ApprovalDate DATE,
+                LoanStatus VARCHAR
+            )
+            """
+        )
+        self.con.execute(
+            """
+            CREATE TABLE industries (
+                NaicsCode BIGINT,
+                NaicsDescription VARCHAR
+            )
+            """
+        )
+        self.con.executemany(
+            "INSERT INTO industries VALUES (?, ?)",
+            [(1001, "Industry A"), (1002, "Industry B")],
+        )
+        self.con.executemany(
+            "INSERT INTO loans VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (1001, "CA", "Bank A", 100000, date(2024, 1, 1), "P I F"),
+                (1001, "NY", "Bank A", 3200000, date(2024, 2, 1), "CHGOFF"),
+                (1002, "CA", "Bank B", 200000, date(2024, 3, 1), "EXEMPT"),
+                (1002, "CA", "Bank B", 400000, date(2024, 4, 1), "CANCLD"),
+                (1002, "NY", "Bank C", 800000, date(2024, 5, 1), "COMMIT"),
+                (1002, "MA", "Bank B", 1600000, date(2024, 6, 1), "P I F"),
+            ],
+        )
+        self.filters = {
+            "start_date": date(2024, 1, 1),
+            "end_date": date(2024, 12, 31),
+            "industries": [],
+            "states": [],
+            "minimum": 0,
+            "maximum": 5000000,
+        }
+
+    def tearDown(self):
+        self.con.close()
+
+    def test_summary_matches_direct_sql_and_all_statuses_are_included(self):
+        actual = fetch_summary(self.con, self.filters)
+        expected = self.con.execute(
+            """
+            SELECT COUNT(*), SUM(GrossApproval), MEDIAN(GrossApproval),
+                   COUNT(DISTINCT BankName)
+            FROM loans
+            WHERE ApprovalDate BETWEEN ? AND ?
+              AND GrossApproval BETWEEN ? AND ?
+            """,
+            [
+                self.filters["start_date"],
+                self.filters["end_date"],
+                self.filters["minimum"],
+                self.filters["maximum"],
+            ],
+        ).fetchone()
+
+        self.assertEqual(
+            (
+                actual["loan_count"],
+                actual["total_approved"],
+                actual["median_approved"],
+                actual["lender_count"],
+            ),
+            expected,
+        )
+        self.assertEqual(actual["loan_count"], 6)
+        self.assertEqual(actual["total_approved"], 6300000)
+        self.assertEqual(actual["median_approved"], 600000)
+        self.assertEqual(actual["lender_count"], 3)
+
+    def test_filter_submission_limits_state_rankings_to_other_filters(self):
+        filtered = dict(self.filters)
+        filtered["industries"] = [1002]
+        filtered["states"] = ["CA"]
+
+        self.assertEqual(fetch_summary(self.con, filtered)["loan_count"], 2)
+        states = fetch_state_rankings(
+            self.con, filtered, "Loan count", 10
+        )
+        self.assertEqual(
+            states["Borrower state"].to_list(), ["CA", "MA", "NY"]
+        )
+        self.assertEqual(states["Loan count"].to_list(), [2, 1, 1])
+        self.assertEqual(states["Lender count"].to_list(), [1, 1, 1])
+
+    def test_industry_rankings_use_left_join_without_changing_row_count(self):
+        rows, counts = fetch_industry_rankings(
+            self.con, self.filters, "Loan count", 10
+        )
+        self.assertEqual(counts, {"before_join": 6, "after_join": 6})
+        self.assertEqual(rows["Industry"].to_list(), ["Industry B", "Industry A"])
+        self.assertEqual(rows["Loan count"].to_list(), [4, 2])
+
+    def test_ranking_metric_switches_and_top_10_top_20(self):
+        by_count, _ = fetch_industry_rankings(
+            self.con, self.filters, "Loan count", 10
+        )
+        by_dollars, _ = fetch_industry_rankings(
+            self.con, self.filters, "Total approved dollars", 20
+        )
+        self.assertEqual(by_count["Industry"][0], "Industry B")
+        self.assertEqual(by_dollars["Industry"][0], "Industry A")
+
+        for index in range(21):
+            code = 2000 + index
+            self.con.execute(
+                "INSERT INTO industries VALUES (?, ?)",
+                [code, f"Extra industry {index:02}"],
+            )
+            self.con.execute(
+                "INSERT INTO loans VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    code,
+                    f"ST{index:02}",
+                    f"Bank {index:02}",
+                    1000,
+                    date(2024, 7, 1),
+                    "P I F",
+                ],
+            )
+
+        all_dates = dict(self.filters)
+        industries_10, _ = fetch_industry_rankings(
+            self.con, all_dates, "Loan count", 10
+        )
+        industries_20, _ = fetch_industry_rankings(
+            self.con, all_dates, "Loan count", 20
+        )
+        lenders_10 = fetch_lender_rankings(
+            self.con, all_dates, "Loan count", 10
+        )
+        lenders_20 = fetch_lender_rankings(
+            self.con, all_dates, "Loan count", 20
+        )
+        states_10 = fetch_state_rankings(
+            self.con, all_dates, "Loan count", 10
+        )
+        states_20 = fetch_state_rankings(
+            self.con, all_dates, "Loan count", 20
+        )
+        self.assertEqual((industries_10.height, industries_20.height), (10, 20))
+        self.assertEqual((lenders_10.height, lenders_20.height), (10, 20))
+        self.assertEqual((states_10.height, states_20.height), (10, 20))
+
+    def test_distribution_bands_are_disjoint_and_cover_all_loans(self):
+        distribution = fetch_loan_size_distribution(self.con, self.filters)
+        self.assertEqual(distribution.height, 6)
+        self.assertEqual(distribution["Loan count"].sum(), 6)
+        self.assertEqual(
+            distribution["Approved loan amount band"].to_list(),
+            [
+                "Under $150,000",
+                "$150,000 to under $350,000",
+                "$350,000 to under $750,000",
+                "$750,000 to under $1,500,000",
+                "$1,500,000 to under $3,000,000",
+                "$3,000,000 and over",
+            ],
+        )
+
+    def test_empty_results_and_parameterized_filter_values(self):
+        no_matches = dict(self.filters)
+        no_matches["industries"] = [9999]
+        results = run_market_overview(
+            self.con,
+            no_matches,
+            "Loan count",
+            10,
+            "Loan count",
+            10,
+            "Loan count",
+            10,
+        )
+        self.assertEqual(results["summary"]["loan_count"], 0)
+        self.assertEqual(results["industry_rankings"].height, 0)
+        self.assertEqual(results["state_rankings"].height, 0)
+        self.assertEqual(results["lender_rankings"].height, 0)
+
+        unusual_state = dict(self.filters)
+        unusual_state["states"] = ["CA' OR TRUE"]
+        self.assertEqual(fetch_summary(self.con, unusual_state)["loan_count"], 0)
+
+    def test_invalid_date_and_amount_ranges_are_rejected(self):
+        reversed_dates = dict(self.filters)
+        reversed_dates["start_date"] = date(2025, 1, 1)
+        self.assertIn("start date", validate_filters(reversed_dates))
+
+        reversed_amounts = dict(self.filters)
+        reversed_amounts["minimum"] = 4000000
+        reversed_amounts["maximum"] = 400000
+        self.assertIn("Minimum loan amount", validate_filters(reversed_amounts))
+
+    def test_app_update_and_reset_buttons_keep_applied_filters_explicit(self):
+        _, definitions = app.run()
+        controls = definitions["overview_controls"]
+        applied_filters = definitions["overview_applied_filters"]
+        default_filters = definitions["overview_default_filters"]
+
+        self.assertEqual(applied_filters(), default_filters)
+
+        definitions["set_overview_dates"](
+            (date(2020, 1, 1), date(2024, 12, 31))
+        )
+        definitions["set_overview_industries"]([238220])
+        definitions["set_overview_states"](["MA"])
+        definitions["set_overview_minimum"](2000)
+        definitions["set_overview_maximum"](4000)
+        self.assertEqual(applied_filters(), default_filters)
+
+        find_button(controls, "Update overview")._update(1)
+        self.assertEqual(
+            applied_filters(),
+            {
+                "start_date": date(2020, 1, 1),
+                "end_date": date(2024, 12, 31),
+                "industries": [238220],
+                "states": ["MA"],
+                "minimum": 2000000,
+                "maximum": 4000000,
+            },
+        )
+
+        find_button(controls, "Reset filters")._update(1)
+        self.assertEqual(applied_filters(), default_filters)
+        self.assertEqual(definitions["overview_industries"](), [])
+        self.assertEqual(definitions["overview_states"](), [])
+        self.assertEqual(
+            definitions["overview_dates"](),
+            (default_filters["start_date"], default_filters["end_date"]),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
