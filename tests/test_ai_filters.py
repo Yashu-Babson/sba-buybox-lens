@@ -9,6 +9,7 @@ from ai_filters import (
     openrouter_error_message,
     suggest_filters,
     thousands_to_dollars,
+    validate_request_headers,
 )
 
 
@@ -71,6 +72,32 @@ class SuggestFiltersTests(unittest.TestCase):
 
         with self.assertRaises(requests.Timeout):
             suggest_filters("target business", "test-key", [], ["MA"])
+
+    @patch("ai_filters.requests.post")
+    def test_invalid_authorization_header_is_named_without_value(self, post):
+        invalid_key = "placeholder\nvalue"
+
+        with self.assertRaises(ValueError) as context:
+            suggest_filters("target business", invalid_key, [], ["MA"])
+
+        message = str(context.exception)
+        self.assertIn("Authorization", message)
+        self.assertNotIn(invalid_key, message)
+        self.assertNotIn("placeholder", message)
+        post.assert_not_called()
+
+    def test_all_request_headers_are_validated(self):
+        header_names = ["Authorization", "Content-Type", "HTTP-Referer", "X-Title"]
+        for header_name in header_names:
+            with self.subTest(header_name=header_name):
+                with self.assertRaises(ValueError) as context:
+                    validate_request_headers({header_name: "bad\nvalue"})
+                self.assertIn(header_name, str(context.exception))
+                self.assertNotIn("bad", str(context.exception))
+
+    def test_non_ascii_header_is_rejected_safely(self):
+        with self.assertRaisesRegex(ValueError, "Authorization"):
+            validate_request_headers({"Authorization": "Bearer placeholder\u2603"})
 
     def test_http_404_explains_model_guardrail(self):
         response = Mock(status_code=404)

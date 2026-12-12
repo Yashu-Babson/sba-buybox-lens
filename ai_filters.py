@@ -10,6 +10,18 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 
 
+def validate_request_headers(headers: dict[str, str]) -> None:
+    for name, value in headers.items():
+        try:
+            requests.utils.check_header_validity((name, value))
+            value.encode("ascii")
+        except (requests.exceptions.InvalidHeader, UnicodeEncodeError):
+            raise ValueError(
+                f"Invalid OpenRouter request header: {name}. "
+                "Check its value for line breaks or unsupported characters."
+            ) from None
+
+
 def openrouter_error_message(error: requests.RequestException) -> str:
     response = error.response
     if response is None:
@@ -59,14 +71,17 @@ def suggest_filters(
     states: list[str],
 ) -> dict[str, Any]:
     """Ask the selected model for filters and keep only database-backed values."""
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://github.com/Yashu-Babson/sba-buybox-lens",
+        "X-Title": "SBA 7(a) Buybox lens",
+    }
+    validate_request_headers(headers)
+
     response = requests.post(
         OPENROUTER_URL,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "https://github.com/Yashu-Babson/sba-buybox-lens",
-            "X-Title": "SBA 7(a) Buybox lens",
-        },
+        headers=headers,
         json={
             "model": OPENROUTER_MODEL,
             "response_format": {"type": "json_object"},
