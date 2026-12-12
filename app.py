@@ -93,7 +93,12 @@ def _(ai_request_form):
 @app.cell
 def _(duckdb):
     # Read-only: this notebook only looks at db/database.duckdb, never writes to it.
-    con = duckdb.connect("db/database.duckdb", read_only=True)
+    # Leave memory for Python and the web server on Render's 512 MB free instance.
+    con = duckdb.connect(
+        "db/database.duckdb",
+        read_only=True,
+        config={"memory_limit": "256MB", "threads": "1"},
+    )
 
     industry_rows = con.execute(
         """

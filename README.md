@@ -28,6 +28,22 @@ How people will access it: A public marimo app deployed on Render, with setup in
 4. `uv run python db/build.py` to build `db/database.duckdb` from those files (not committed).
 5. `uv run marimo run app.py` to run the app, or `uv run marimo edit app.py` to edit it.
 
+## Deploy on Render
+
+This repository includes a Render Blueprint in `render.yaml`. To create the public app:
+
+1. Push the project to the `main` branch on GitHub.
+2. In Render, choose **New → Blueprint**, connect `Yashu-Babson/sba-buybox-lens`, and follow the prompts to apply `render.yaml`.
+3. When prompted, enter `OPENROUTER_API_KEY` privately in Render. If it is not prompted during setup, open the service's **Environment** page and add the key there. Never put the real key in `render.yaml`, GitHub, or this README.
+4. Choose the free web service and let the first deployment finish. Render's build command uses `uv sync --locked` to install exactly the dependencies in `uv.lock`, downloads the SBA CSV and data dictionary, then builds `db/database.duckdb` before starting the app.
+5. Open the public `onrender.com` URL shown on the service page.
+
+The start command binds marimo to `0.0.0.0` and Render's `PORT`. The health check uses marimo's `/health` endpoint. The app limits DuckDB to 256 MB and one thread, leaving memory for Python and the web server on Render's 512 MB free instance; search results remain aggregated in SQL rather than loading the full loans table into the page.
+
+Render's free service can spin down after 15 minutes without traffic, so the first request after inactivity may take a while. Free services have an ephemeral filesystem and no persistent disks. The source files and DuckDB database are excluded from Git and recreated by the build command for each deployment; they are not a persistent user-uploaded database.
+
+This setup follows the [Render Blueprint specification](https://render.com/docs/blueprint-spec), [Render Python version guidance](https://render.com/docs/python-version), [Render uv guidance](https://render.com/docs/uv-version), [Render free service limits](https://render.com/docs/free#free-web-services), and [marimo deployment guidance](https://docs.marimo.io/guides/deploying/).
+
 ## OpenRouter setup
 
 The AI filter suggestions use the `deepseek/deepseek-v4.1-flash-1017` model through OpenRouter. To use them locally, copy `.env.example` to a new `.env` file in the repository root and replace the placeholder with your key:

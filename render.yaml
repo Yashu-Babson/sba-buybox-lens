@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: sba-buybox-lens
+    runtime: python
+    plan: free
+    branch: main
+    buildCommand: uv sync --locked && uv run python db/download_data.py && uv run python db/build.py
+    startCommand: uv run marimo run app.py --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: OPENROUTER_API_KEY
+        sync: false
