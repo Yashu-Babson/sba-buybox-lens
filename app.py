@@ -50,22 +50,42 @@ def _():
         run_market_overview,
         validate_filters,
     )
+    from data_questions import (
+        ACTIVITY_NOT_ODDS_NOTE,
+        COMPARISON_METRIC_KEYS,
+        YEAR_TYPE_LABELS,
+        ask_data_question,
+        build_explanation,
+        describe_filters,
+        describe_warnings,
+        run_question,
+        validate_question_request,
+    )
 
     load_dotenv()
     openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
     suggestion_executor = ThreadPoolExecutor(max_workers=1)
 
     return (
+        ACTIVITY_NOT_ODDS_NOTE,
+        COMPARISON_METRIC_KEYS,
         OPENROUTER_MODEL,
         DATA_SNAPSHOT_DATE,
+        YEAR_TYPE_LABELS,
         alt,
-        compare_industry,
+        ask_data_question,
+        build_explanation,
+        compare_industries,
         compare_status_labels,
         comparison_result_text,
         comparison_sample_note,
+        describe_filters,
+        describe_warnings,
         industry_loan_counts,
         industry_options_with_preview_counts,
+        run_question,
         should_offer_all_states,
+        validate_question_request,
         fetch_lender_options,
         fetch_lender_profile,
         dollars_to_thousands,
@@ -2934,6 +2954,709 @@ def _(
         compare_results_display = compare_message
     compare_results_display
     return compare_chart_data, compare_metric_selector
+
+
+@app.cell
+def _(mo):
+    mo.md("""
+    <hr style="border:0;border-top:1px solid #d5e4e7;margin:2.5rem 0 2rem">
+    ## 03 · Ask about the data
+
+    Ask about recorded SBA lending activity by industry, location, lender, loan size, or year.
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    # allow_self_loops lets a callback (for example an example button) update
+    # this same state that other cells also read, same as the search filters above.
+    ask_history, set_ask_history = mo.state([], allow_self_loops=True)
+    ask_question_text, set_ask_question_text = mo.state("", allow_self_loops=True)
+    ask_job, set_ask_job = mo.state(None, allow_self_loops=True)
+    ask_error_message, set_ask_error_message = mo.state(None, allow_self_loops=True)
+    ask_previous_question, set_ask_previous_question = mo.state(None, allow_self_loops=True)
+    ask_previous_request, set_ask_previous_request = mo.state(None, allow_self_loops=True)
+    return (
+        ask_error_message,
+        ask_history,
+        ask_job,
+        ask_previous_question,
+        ask_previous_request,
+        ask_question_text,
+        set_ask_error_message,
+        set_ask_history,
+        set_ask_job,
+        set_ask_previous_question,
+        set_ask_previous_request,
+        set_ask_question_text,
+    )
+
+
+@app.cell
+def _(amount_valid, mo, search_submitted):
+    if search_submitted and amount_valid:
+        ask_scope_selector = mo.ui.radio(
+            options=["Full dataset", "Use my submitted search"],
+            value="Full dataset",
+            label="Question scope",
+            inline=True,
+        )
+    else:
+        ask_scope_selector = mo.ui.radio(
+            options=["Full dataset"],
+            value="Full dataset",
+            label="Question scope",
+            inline=True,
+        )
+    return (ask_scope_selector,)
+
+
+@app.cell
+def _(
+    ask_data_question,
+    ask_history,
+    ask_previous_question,
+    ask_previous_request,
+    ask_question_text,
+    ask_scope_selector,
+    mo,
+    openrouter_api_key,
+    set_ask_error_message,
+    set_ask_history,
+    set_ask_job,
+    set_ask_previous_question,
+    set_ask_previous_request,
+    set_ask_question_text,
+    suggestion_executor,
+):
+    def update_ask_question_text(value):
+        set_ask_question_text(value)
+
+    def submit_ask_question(value):
+        question = value.strip() if isinstance(value, str) else ""
+        set_ask_error_message(None)
+        if not question:
+            set_ask_error_message("Enter a question about the recorded lending data.")
+        elif not openrouter_api_key:
+            set_ask_error_message(
+                "OpenRouter is not configured. Add OPENROUTER_API_KEY to your local "
+                ".env file or your Render environment settings."
+            )
+        else:
+            future = suggestion_executor.submit(
+                ask_data_question,
+                question,
+                openrouter_api_key,
+                ask_previous_question(),
+                ask_previous_request(),
+            )
+            set_ask_job((question, ask_scope_selector.value, future))
+
+    def fill_ask_example_one(_click):
+        set_ask_question_text(
+            "Which lenders made the most landscaping loans in Massachusetts?"
+        )
+
+    def fill_ask_example_two(_click):
+        set_ask_question_text(
+            "Compare median loan sizes for plumbing/HVAC services and landscaping in Massachusetts."
+        )
+
+    def fill_ask_example_three(_click):
+        set_ask_question_text(
+            "How has manufacturing lending in California changed by year?"
+        )
+
+    def fill_ask_example_four(_click):
+        set_ask_question_text(
+            "Which industries had the most approved loan dollars nationwide?"
+        )
+
+    def clear_ask_conversation(_click):
+        set_ask_history([])
+        set_ask_job(None)
+        set_ask_error_message(None)
+        # Clearing also drops the follow-up context, so "What about California?"
+        # after a Clear starts fresh instead of reusing the old conversation.
+        set_ask_previous_question(None)
+        set_ask_previous_request(None)
+        set_ask_question_text("")
+
+    ask_question_form = mo.ui.text(
+        value=ask_question_text(),
+        label="Your question",
+        placeholder="Which lenders made the most landscaping loans in Massachusetts?",
+        full_width=True,
+        on_change=update_ask_question_text,
+    ).form(
+        submit_button_label="Ask",
+        bordered=False,
+        on_change=submit_ask_question,
+    )
+
+    ask_example_buttons = mo.vstack(
+        [
+            mo.ui.button(
+                on_click=fill_ask_example_one,
+                label="Which lenders made the most landscaping loans in Massachusetts?",
+            ),
+            mo.ui.button(
+                on_click=fill_ask_example_two,
+                label="Compare median loan sizes for plumbing/HVAC services and landscaping in Massachusetts.",
+            ),
+            mo.ui.button(
+                on_click=fill_ask_example_three,
+                label="How has manufacturing lending in California changed by year?",
+            ),
+            mo.ui.button(
+                on_click=fill_ask_example_four,
+                label="Which industries had the most approved loan dollars nationwide?",
+            ),
+        ],
+        gap=0.35,
+    )
+
+    ask_clear_button = mo.ui.button(
+        on_click=clear_ask_conversation,
+        label="Clear conversation",
+        disabled=not ask_history(),
+    )
+
+    ask_panel = mo.vstack(
+        [
+            mo.md(
+                "Ask a question, or choose an example below to fill the question box."
+            ),
+            ask_scope_selector,
+            ask_question_form,
+            mo.md("**Try a question:**"),
+            ask_example_buttons,
+            mo.md(
+                "Include an industry, location, amount range, or time period. "
+                "You can follow up with questions like “What about California?”"
+            ),
+            ask_clear_button,
+        ],
+        gap=0.4,
+    ).style(
+        {
+            "background-color": "#f2f7f8",
+            "border": "1px solid #d5e4e7",
+            "border-radius": "0.55rem",
+            "padding": "1rem",
+        }
+    )
+    return (ask_panel,)
+
+
+@app.cell
+def _(ask_panel):
+    ask_panel
+    return
+
+
+@app.cell
+def _(ask_job, mo):
+    if ask_job() is not None:
+        ask_progress_refresh = mo.ui.refresh(default_interval=0.5, label="")
+        ask_progress_refresh_display = ask_progress_refresh.style({"display": "none"})
+    else:
+        ask_progress_refresh = None
+        ask_progress_refresh_display = mo.md("")
+    ask_progress_refresh_display
+    return (ask_progress_refresh,)
+
+
+@app.cell
+def _(ask_error_message, ask_job, mo):
+    if ask_job() is not None:
+        ask_status_display = mo.callout("Reading your question…", kind="info")
+    elif ask_error_message() is not None:
+        ask_status_display = mo.callout(ask_error_message(), kind="warn")
+    else:
+        ask_status_display = mo.md("")
+    ask_status_display
+    return
+
+
+@app.cell
+def _(
+    amount_valid,
+    ask_history,
+    ask_job,
+    ask_previous_request,
+    ask_progress_refresh,
+    con,
+    high_amount,
+    industry_options,
+    low_amount,
+    max_amount_thousands,
+    max_approval_date,
+    min_amount_thousands,
+    min_approval_date,
+    openrouter_error_message,
+    requests,
+    run_question,
+    search_submitted,
+    selected_codes,
+    selected_groups,
+    selected_states,
+    set_ask_history,
+    set_ask_job,
+    set_ask_previous_question,
+    set_ask_previous_request,
+    state_options,
+    thousands_to_dollars,
+    validate_question_request,
+):
+    if ask_progress_refresh is not None:
+        ask_refresh_tick = ask_progress_refresh.value
+
+    ask_dataset_min_amount = thousands_to_dollars(min_amount_thousands)
+    ask_dataset_max_amount = thousands_to_dollars(max_amount_thousands)
+
+    def build_ask_scope(scope_choice):
+        if scope_choice == "Use my submitted search" and search_submitted and amount_valid:
+            scope = {
+                "industries": list(selected_codes),
+                "industry_groups": list(selected_groups),
+                "states": list(selected_states),
+                "min_amount": low_amount,
+                "max_amount": high_amount,
+                "dataset_min_amount": ask_dataset_min_amount,
+                "dataset_max_amount": ask_dataset_max_amount,
+            }
+            return scope, "your submitted search filters"
+        scope = {
+            "industries": [],
+            "industry_groups": [],
+            "states": [],
+            "min_amount": ask_dataset_min_amount,
+            "max_amount": ask_dataset_max_amount,
+            "dataset_min_amount": ask_dataset_min_amount,
+            "dataset_max_amount": ask_dataset_max_amount,
+        }
+        return scope, "the full dataset"
+
+    def append_ask_turn(turn):
+        # Appending to history (rather than replacing it) is what keeps earlier
+        # answers visible even when this question ends in an error.
+        set_ask_history(ask_history() + [turn])
+
+    current_ask_job = ask_job()
+    if current_ask_job is not None and current_ask_job[2].done():
+        ask_question_value, ask_scope_choice, ask_future = current_ask_job
+        ask_scope, ask_scope_label = build_ask_scope(ask_scope_choice)
+
+        try:
+            ask_suggestion = ask_future.result()
+        except requests.RequestException as error:
+            append_ask_turn(
+                {
+                    "question": ask_question_value,
+                    "scope_label": ask_scope_label,
+                    "status": "error",
+                    "error_message": "We couldn’t get an answer. Try again in a moment.",
+                    "error_detail": openrouter_error_message(error),
+                }
+            )
+            set_ask_job(None)
+        except ValueError as error:
+            append_ask_turn(
+                {
+                    "question": ask_question_value,
+                    "scope_label": ask_scope_label,
+                    "status": "error",
+                    "error_message": "We couldn’t get an answer. Try again in a moment.",
+                    "error_detail": str(error),
+                }
+            )
+            set_ask_job(None)
+        else:
+            try:
+                ask_validated = validate_question_request(
+                    ask_suggestion,
+                    list(industry_options.values()),
+                    state_options,
+                    ask_scope,
+                    ask_previous_request(),
+                )
+            except ValueError as error:
+                append_ask_turn(
+                    {
+                        "question": ask_question_value,
+                        "scope_label": ask_scope_label,
+                        "status": "error",
+                        "error_message": "That question couldn’t be answered as asked.",
+                        "error_detail": str(error),
+                    }
+                )
+                set_ask_job(None)
+            else:
+                if ask_validated["needs_clarification"]:
+                    append_ask_turn(
+                        {
+                            "question": ask_question_value,
+                            "scope_label": ask_scope_label,
+                            "status": "clarification",
+                            "clarification_question": ask_validated["clarification_question"],
+                        }
+                    )
+                    set_ask_job(None)
+                elif ask_validated["is_unsupported"]:
+                    append_ask_turn(
+                        {
+                            "question": ask_question_value,
+                            "scope_label": ask_scope_label,
+                            "status": "unsupported",
+                            "unsupported_reason": ask_validated["unsupported_reason"],
+                        }
+                    )
+                    set_ask_job(None)
+                else:
+                    ask_results = run_question(
+                        con, ask_validated, min_approval_date, max_approval_date
+                    )
+                    append_ask_turn(
+                        {
+                            "question": ask_question_value,
+                            "scope_label": ask_scope_label,
+                            "status": "answered",
+                            "request": ask_validated,
+                            "results": ask_results,
+                        }
+                    )
+                    # Only a fully answered question becomes follow-up context, so a
+                    # clarification or an error does not silently change the topic
+                    # of the next "What about California?"-style question.
+                    set_ask_previous_question(ask_question_value)
+                    set_ask_previous_request(ask_validated)
+                    set_ask_job(None)
+    return
+
+
+@app.cell
+def _(
+    ACTIVITY_NOT_ODDS_NOTE,
+    COMPARISON_METRIC_KEYS,
+    DATA_SNAPSHOT_DATE,
+    YEAR_TYPE_LABELS,
+    alt,
+    ask_history,
+    build_explanation,
+    comparison_result_text,
+    comparison_sample_note,
+    describe_filters,
+    describe_warnings,
+    industry_options,
+    mo,
+    pl,
+):
+    ask_labels_by_code = {code: label for label, code in industry_options.items()}
+
+    ask_chart_style = {
+        "axis": {
+            "labelColor": "#344f5e",
+            "titleColor": "#12324a",
+            "labelFontSize": 12,
+            "grid": False,
+            "domainColor": "#c7d7dc",
+            "tickColor": "#c7d7dc",
+        },
+        "view": {"stroke": None},
+        "title": {"color": "#12324a", "fontSize": 16},
+    }
+
+    def ask_dollars_or_na(value):
+        return "Not available" if value is None else f"${value:,.0f}"
+
+    def ask_count_or_dash(value):
+        return "—" if value is None else f"{value:,}"
+
+    def build_ask_chart(request, results):
+        question_type = request["question_type"]
+        if question_type == "ranking":
+            rankings = results["rankings"]
+            if rankings.height == 0:
+                return None
+            label_column = {
+                "lender": "Lender",
+                "industry": "Industry",
+                "state": "Borrower state",
+            }[request["rank_by"]]
+            metric = request["ranking_metric"]
+            axis = (
+                alt.Axis(format=",d", tickMinStep=1)
+                if metric == "Loan count"
+                else alt.Axis(format="$,.2s")
+            )
+            return (
+                alt.Chart(rankings)
+                .mark_bar(color="#087e8b")
+                .encode(
+                    x=alt.X(f"{metric}:Q", title=metric, axis=axis),
+                    y=alt.Y(
+                        f"{label_column}:N",
+                        sort="-x",
+                        title=None,
+                        axis=alt.Axis(labelLimit=420),
+                    ),
+                    tooltip=[
+                        alt.Tooltip(f"{label_column}:N", title=label_column),
+                        alt.Tooltip(f"{metric}:Q", title=metric, format=","),
+                    ],
+                )
+                .properties(
+                    title=f"Top {label_column.lower()}s by {metric.lower()}",
+                    width="container",
+                    height=max(160, min(420, rankings.height * 36)),
+                )
+                .configure(**ask_chart_style)
+            )
+        if question_type == "comparison":
+            comparison_rows = results["comparison"]["results"]
+            if not comparison_rows:
+                return None
+            metric = request["metric"]
+            metric_key = COMPARISON_METRIC_KEYS[metric]
+            chart_rows = [
+                {
+                    "Industry": f'{row["industry"]} ({row["naics_code"]})',
+                    metric: row[metric_key] if row[metric_key] is not None else 0,
+                }
+                for row in comparison_rows
+            ]
+            chart_data = pl.DataFrame(chart_rows)
+            axis = (
+                alt.Axis(format=",d", tickMinStep=1)
+                if metric == "Loan count"
+                else alt.Axis(format="$,.2s")
+            )
+            return (
+                alt.Chart(chart_data)
+                .mark_bar(color="#087e8b")
+                .encode(
+                    x=alt.X(f"{metric}:Q", title=metric, axis=axis),
+                    y=alt.Y(
+                        "Industry:N",
+                        sort="-x",
+                        title=None,
+                        axis=alt.Axis(labelLimit=420),
+                    ),
+                    tooltip=[
+                        alt.Tooltip("Industry:N", title="Industry"),
+                        alt.Tooltip(f"{metric}:Q", title=metric, format=","),
+                    ],
+                )
+                .properties(
+                    title=f"{metric} by industry",
+                    width="container",
+                    height=max(160, min(420, chart_data.height * 56)),
+                )
+                .configure(**ask_chart_style)
+            )
+        if question_type == "trend":
+            trend_rows = results["trend"]
+            if not trend_rows:
+                return None
+            metric = request["metric"]
+            trend_data = pl.DataFrame(trend_rows)
+            axis = (
+                alt.Axis(format=",d", tickMinStep=1)
+                if metric == "Loan count"
+                else alt.Axis(format="$,.2s")
+            )
+            return (
+                alt.Chart(trend_data)
+                .mark_line(color="#087e8b", point=True)
+                .encode(
+                    x=alt.X("Year:O", title="Year"),
+                    y=alt.Y(f"{metric}:Q", title=metric, axis=axis),
+                    tooltip=[
+                        alt.Tooltip("Year:O", title="Year"),
+                        alt.Tooltip(f"{metric}:Q", title=metric, format=","),
+                        alt.Tooltip("Partial period:N", title="Partial period"),
+                    ],
+                )
+                .properties(
+                    title=f"{metric} by year",
+                    width="container",
+                    height=260,
+                )
+                .configure(**ask_chart_style)
+            )
+        return None
+
+    def build_ask_table(request, results):
+        question_type = request["question_type"]
+        if question_type == "summary":
+            summary = results["summary"]
+            rows = [
+                {
+                    "Loan count": summary["loan_count"],
+                    "Total approved dollars": summary["total_approved"],
+                    "Median approved loan": summary["median_approved"],
+                    "Distinct lenders": summary["lender_count"],
+                }
+            ]
+            return mo.ui.table(
+                pl.DataFrame(rows),
+                selection=None,
+                show_download=False,
+                show_column_summaries=True,
+                format_mapping={
+                    "Total approved dollars": ask_dollars_or_na,
+                    "Median approved loan": ask_dollars_or_na,
+                },
+            )
+        if question_type == "ranking":
+            rankings = results["rankings"]
+            if rankings.height == 0:
+                return None
+            if "NAICS code" in rankings.columns:
+                rankings = rankings.with_columns(pl.col("NAICS code").cast(pl.String))
+            return mo.ui.table(
+                rankings,
+                selection=None,
+                show_download=False,
+                show_column_summaries=True,
+            )
+        if question_type == "comparison":
+            comparison_rows = results["comparison"]["results"]
+            if not comparison_rows:
+                return None
+            table_rows = []
+            for row in comparison_rows:
+                has_matches = row["loan_count"] > 0
+                leading_lender_text = "Not available"
+                if row["leading_lender"] is not None:
+                    leading_lender_text = (
+                        f'{row["leading_lender"]} '
+                        f'({row["leading_lender_loan_count"]:,} loans)'
+                    )
+                table_rows.append(
+                    {
+                        "Industry": row["industry"],
+                        "NAICS code": str(row["naics_code"]),
+                        "Result": comparison_result_text(row["loan_count"]),
+                        "Loan count": row["loan_count"],
+                        "Total approved dollars": (
+                            row["total_approved_dollars"] if has_matches else None
+                        ),
+                        "Median approved loan": row["median_loan"] if has_matches else None,
+                        "Distinct lender count": row["lender_count"],
+                        "Leading lender by loan count": leading_lender_text,
+                        "Sample size note": comparison_sample_note(row["loan_count"]),
+                    }
+                )
+            return mo.ui.table(
+                pl.DataFrame(table_rows),
+                selection=None,
+                show_download=False,
+                show_column_summaries=True,
+                format_mapping={
+                    "Loan count": ask_count_or_dash,
+                    "Total approved dollars": ask_dollars_or_na,
+                    "Median approved loan": ask_dollars_or_na,
+                    "Distinct lender count": ask_count_or_dash,
+                },
+            )
+        if question_type == "trend":
+            trend_rows = results["trend"]
+            if not trend_rows:
+                return None
+            return mo.ui.table(
+                pl.DataFrame(trend_rows),
+                selection=None,
+                show_download=False,
+                show_column_summaries=True,
+            )
+        return None
+
+    def render_ask_turn(turn):
+        question_line = mo.md(f"**Q: {turn['question']}**")
+
+        if turn["status"] == "error":
+            body = mo.vstack(
+                [
+                    mo.callout(turn["error_message"], kind="danger"),
+                    mo.accordion({"Technical details": mo.md(turn["error_detail"])}),
+                ]
+            )
+            return mo.vstack([question_line, body], gap=0.3)
+
+        if turn["status"] == "clarification":
+            body = mo.callout(turn["clarification_question"], kind="info")
+            return mo.vstack([question_line, body], gap=0.3)
+
+        if turn["status"] == "unsupported":
+            body = mo.callout(turn["unsupported_reason"], kind="neutral")
+            return mo.vstack([question_line, body], gap=0.3)
+
+        request = turn["request"]
+        results = turn["results"]
+        answer_text = build_explanation(request, results, ask_labels_by_code)
+        filters_text, hidden_labels = describe_filters(request, ask_labels_by_code)
+        warnings = describe_warnings(request)
+
+        items = [
+            question_line,
+            mo.md(f"*Scope: {turn['scope_label']}.*"),
+            mo.md(answer_text),
+        ]
+
+        chart = build_ask_chart(request, results)
+        if chart is not None:
+            items.append(chart)
+
+        table = build_ask_table(request, results)
+        if table is not None:
+            items.append(mo.accordion({"View supporting data": table}))
+
+        items.append(mo.md(f"**Applied filters:** {filters_text}"))
+        if hidden_labels:
+            items.append(
+                mo.accordion(
+                    {
+                        "View included industries": mo.md(
+                            "\n".join(f"- {label}" for label in hidden_labels)
+                        )
+                    }
+                )
+            )
+
+        if warnings:
+            items.append(mo.callout(" ".join(warnings), kind="warn"))
+
+        snapshot_note = f"Data snapshot: {DATA_SNAPSHOT_DATE:%Y-%m-%d}."
+        if request["question_type"] == "trend":
+            snapshot_note += (
+                f" Years shown are {YEAR_TYPE_LABELS[request['year_type']].lower()}."
+            )
+        items.append(mo.md(snapshot_note))
+        items.append(mo.md(f"*{ACTIVITY_NOT_ODDS_NOTE}*"))
+
+        return mo.vstack(items, gap=0.3).style(
+            {
+                "background-color": "#ffffff",
+                "border": "1px solid #d5e4e7",
+                "border-radius": "0.55rem",
+                "padding": "1rem",
+            }
+        )
+
+    if ask_history():
+        ask_conversation_display = mo.vstack(
+            [render_ask_turn(turn) for turn in reversed(ask_history())],
+            gap=0.6,
+        )
+    else:
+        ask_conversation_display = mo.md(
+            "*Your questions and answers will appear here.*"
+        )
+    ask_conversation_display
+    return
 
 
 if __name__ == "__main__":
