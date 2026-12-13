@@ -947,13 +947,13 @@ def _(
 
     def fill_example_one(_):
         set_ai_description(
-            "A plumbing and HVAC services business in Massachusetts seeking an SBA loan between $2 million and $4 million."
+            "A plumbing and HVAC services business in Massachusetts seeking an SBA loan between $200,000 and $2 million."
         )
         set_search_draft_changed(True)
 
     def fill_example_two(_):
         set_ai_description(
-            "A commercial bakery in California seeking an SBA loan around $1 million."
+            "A manufacturing business in California seeking an SBA loan around $1 million."
         )
         set_search_draft_changed(True)
 
@@ -976,7 +976,7 @@ def _(
     )
     example_two_button = mo.ui.button(
         on_click=fill_example_two,
-        label="Commercial bakery in California",
+        label="Manufacturing in California",
     )
     example_buttons = mo.hstack(
         [example_one_button, example_two_button],
