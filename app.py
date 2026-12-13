@@ -307,8 +307,14 @@ def _(
     thousands_to_dollars,
     validate_filters,
 ):
-    def update_dates(value):
-        set_overview_dates(value)
+    def update_start_date(value):
+        # Each date field is independent, so typing in one can never force
+        # marimo to reconstruct the other with an invalid (out-of-range or
+        # reversed) combined value.
+        set_overview_dates((value, overview_dates()[1]))
+
+    def update_end_date(value):
+        set_overview_dates((overview_dates()[0], value))
 
     def apply_overview(_):
         draft_filters = {
@@ -319,7 +325,11 @@ def _(
             "minimum": thousands_to_dollars(overview_minimum()),
             "maximum": thousands_to_dollars(overview_maximum()),
         }
-        error = validate_filters(draft_filters)
+        error = validate_filters(
+            draft_filters,
+            min_date=min_approval_date,
+            max_date=max_approval_date,
+        )
         set_overview_update_error(error)
         if error is None:
             set_overview_applied_filters(draft_filters)
@@ -333,13 +343,23 @@ def _(
         set_overview_update_error(None)
         set_overview_applied_filters(dict(overview_default_filters))
 
-    overview_date_input = mo.ui.date_range(
-        start=min_approval_date,
-        stop=max_approval_date,
-        value=overview_dates(),
-        label="Approval date range",
+    # No start/stop bounds here: mo.ui.date_range validates its value against
+    # those bounds (and start<=stop) on every keystroke, so a transient
+    # mid-typing value (e.g. a single digit typed into the year) used to
+    # crash the whole app. Two independent, unbounded date pickers can
+    # never raise that way; real validation happens in validate_filters()
+    # when the user clicks Update overview.
+    overview_start_date_input = mo.ui.date(
+        value=overview_dates()[0],
+        label="Start date",
         full_width=True,
-        on_change=update_dates,
+        on_change=update_start_date,
+    )
+    overview_end_date_input = mo.ui.date(
+        value=overview_dates()[1],
+        label="End date",
+        full_width=True,
+        on_change=update_end_date,
     )
     overview_industry_control = multi_choice_control(
         mo,
@@ -431,7 +451,12 @@ def _(
             mo.md(
                 "These controls affect Part 1 only. Optional—start with the national picture, then narrow your view."
             ),
-            overview_date_input,
+            mo.md("Approval date range"),
+            mo.hstack(
+                [overview_start_date_input, overview_end_date_input],
+                widths="equal",
+                wrap=True,
+            ),
             overview_industry_control,
             overview_state_control,
             mo.hstack(

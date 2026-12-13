@@ -19,7 +19,12 @@ LOAN_SIZE_BAND_CASE = """
 """
 
 
-def validate_filters(filters: dict[str, Any]) -> str | None:
+def validate_filters(
+    filters: dict[str, Any],
+    *,
+    min_date: date | None = None,
+    max_date: date | None = None,
+) -> str | None:
     start_date = filters["start_date"]
     end_date = filters["end_date"]
     minimum = filters["minimum"]
@@ -29,6 +34,12 @@ def validate_filters(filters: dict[str, Any]) -> str | None:
         return "Choose both ends of the approval-date range."
     if start_date > end_date:
         return "The approval start date must not be after the end date."
+    if min_date is not None and max_date is not None:
+        if start_date < min_date or end_date > max_date:
+            return (
+                f"Approval dates must fall between {min_date.isoformat()} "
+                f"and {max_date.isoformat()} (the dataset's recorded range)."
+            )
     if minimum is None or maximum is None:
         return "Enter both minimum and maximum loan amounts."
     if minimum < 0 or maximum < 0:

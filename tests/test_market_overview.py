@@ -237,6 +237,35 @@ class MarketOverviewTests(unittest.TestCase):
         reversed_amounts["maximum"] = 400000
         self.assertIn("Minimum loan amount", validate_filters(reversed_amounts))
 
+    def test_dates_outside_the_dataset_range_are_rejected_only_when_bounds_are_given(
+        self,
+    ):
+        out_of_range = dict(self.filters)
+        out_of_range["start_date"] = date(2, 10, 1)
+
+        # Without bounds (existing callers, e.g. run_market_overview's own
+        # safety check), an out-of-dataset date is not rejected.
+        self.assertIsNone(validate_filters(out_of_range))
+
+        # With bounds (app.py's apply_overview), it is rejected with a
+        # message naming the dataset's actual recorded range.
+        message = validate_filters(
+            out_of_range,
+            min_date=date(2019, 10, 1),
+            max_date=date(2026, 9, 30),
+        )
+        self.assertIn("2019-10-01", message)
+        self.assertIn("2026-09-30", message)
+
+        in_range = dict(self.filters)
+        self.assertIsNone(
+            validate_filters(
+                in_range,
+                min_date=date(2019, 10, 1),
+                max_date=date(2026, 9, 30),
+            )
+        )
+
     def test_app_update_and_reset_buttons_keep_applied_filters_explicit(self):
         _, definitions = app.run()
         controls = definitions["overview_controls"]
@@ -275,6 +304,39 @@ class MarketOverviewTests(unittest.TestCase):
             definitions["overview_dates"](),
             (default_filters["start_date"], default_filters["end_date"]),
         )
+
+    def test_typing_an_out_of_range_or_reversed_date_does_not_crash_the_app(
+        self,
+    ):
+        # Regression test: typing into the approval-date fields used to
+        # rebuild a single mo.ui.date_range widget on every keystroke, and
+        # any transient value outside the dataset's min/max (e.g. a lone
+        # digit typed into the year) or a reversed start/end pair raised a
+        # ValueError that crashed the whole sidebar and overview.
+        _, definitions = app.run()
+        controls = definitions["overview_controls"]
+        applied_filters = definitions["overview_applied_filters"]
+        update_error = definitions["overview_update_error"]
+
+        # A year far outside the dataset's recorded range (as if a single
+        # digit had just been typed into the year segment).
+        definitions["set_overview_dates"]((date(2, 1, 1), date(2026, 9, 30)))
+        self.assertIsNotNone(definitions["overview_controls"])
+        find_button(controls, "Update overview")._update(1)
+        self.assertIsNotNone(update_error())
+        self.assertIn("between", update_error())
+        # The last successfully applied overview must stay in place.
+        self.assertEqual(applied_filters(), definitions["overview_default_filters"])
+
+        # A reversed pair (end date typed before the start date is fixed).
+        definitions["set_overview_dates"](
+            (date(2025, 6, 1), date(2024, 1, 1))
+        )
+        self.assertIsNotNone(definitions["overview_controls"])
+        find_button(controls, "Update overview")._update(1)
+        self.assertIsNotNone(update_error())
+        self.assertIn("start date", update_error())
+        self.assertEqual(applied_filters(), definitions["overview_default_filters"])
 
     def test_market_overview_tabs_and_ranking_controls(self):
         _, definitions = app.run()
