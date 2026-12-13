@@ -18,7 +18,7 @@ The tables and how they connect: I will design a loans table and an industries l
 
 The AI step: Through OpenRouter, the model will turn the user’s sentence into proposed industry codes, a state, and a loan amount range. I will select and document the model during implementation. The user can review and adjust the filters before the app passes them into a parameterized SQL query. This helps users search without knowing NAICS codes. The OpenRouter API key will be stored in local environment settings and Render’s environment settings, never committed to GitHub.
 
-Going further: Compare two to five industries side by side using the same borrower-state and loan-amount filters.
+Going further: Ask a plain-language question about the data — by industry, location, lender, loan size, or year — and get a database-computed answer with a chart, a supporting table, and the ability to ask contextual follow-ups (see **03 · Ask about the data** below).
 
 How I will check it: I will check selected results against direct SQL queries, confirm that the industry join does not duplicate loan records, and test searches that return no results or contain unclear inputs. Diego will try the app, and I will record his feedback and the changes I make.
 

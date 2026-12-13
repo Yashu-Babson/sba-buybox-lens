@@ -110,7 +110,7 @@ def _():
 
 @app.cell
 def _(mo):
-    mo.Html("""
+    _header = mo.Html("""
     <style>
       .sba-brand { color: #12324a; font-size: 2rem; line-height: 1.15; margin: 0; }
       .sba-brand strong { font-weight: 750; }
@@ -144,7 +144,23 @@ def _(mo):
       <p class="sba-subtitle">Explore SBA lending patterns by industry, state, lender, and loan size.</p>
     </header>
     """)
-    return
+
+    def section_heading(title: str, subtitle: str, divider: bool = False):
+        """The bold navy title, teal underline, and subtitle shared by every
+        main section (01, 02, 03), so later sections match Market overview's
+        look instead of each restyling its own heading over time."""
+        divider_html = (
+            '<hr style="border:0;border-top:1px solid #d5e4e7;margin:2.5rem 0 2rem">'
+            if divider
+            else ""
+        )
+        return mo.Html(
+            f'{divider_html}'
+            f'<h2 class="sba-overview-title">{title}</h2>'
+            f'<p class="sba-overview-intro">{subtitle}</p>'
+        )
+    _header
+    return (section_heading,)
 
 
 @app.cell
@@ -553,6 +569,7 @@ def _(
     overview_filter_context,
     overview_results,
     pl,
+    section_heading,
     state_limit_input,
     state_metric_input,
 ):
@@ -862,9 +879,9 @@ def _(
     )
     overview_display = mo.vstack(
         [
-            mo.Html(
-                '<h2 class="sba-overview-title">01 · Market overview.</h2>'
-                '<p class="sba-overview-intro">Start with the national picture, then narrow your view. Empty industry or borrower-state selections mean <strong>all</strong>.</p>'
+            section_heading(
+                "01 · Market overview.",
+                "Start with the national picture, then narrow your view. Empty industry or borrower-state selections mean <strong>all</strong>.",
             ),
             overview_summary_cards,
             overview_notice,
@@ -882,15 +899,18 @@ def _(
 
 
 @app.cell
-def _(mo):
-    mo.md("""
-    <hr style="border:0;border-top:1px solid #d5e4e7;margin:2.5rem 0 2rem">
-    ## 02 · Explore your financing landscape.
-
-    Describe a business you’re considering—or choose your own filters—to discover recorded lending activity in that segment.
-
-    ### 1 · Describe your business
-    """)
+def _(mo, section_heading):
+    mo.vstack(
+        [
+            section_heading(
+                "02 · Explore your financing landscape.",
+                "Describe a business you’re considering—or choose your own filters—to discover recorded lending activity in that segment.",
+                divider=True,
+            ),
+            mo.md("### 1 · Describe your business"),
+        ],
+        gap=0.35,
+    )
     return
 
 
@@ -2957,13 +2977,12 @@ def _(
 
 
 @app.cell
-def _(mo):
-    mo.md("""
-    <hr style="border:0;border-top:1px solid #d5e4e7;margin:2.5rem 0 2rem">
-    ## 03 · Ask about the data
-
-    Ask about recorded SBA lending activity by industry, location, lender, loan size, or year.
-    """)
+def _(section_heading):
+    section_heading(
+        "03 · Ask about the data",
+        "Ask about recorded SBA lending activity by industry, location, lender, loan size, or year.",
+        divider=True,
+    )
     return
 
 
