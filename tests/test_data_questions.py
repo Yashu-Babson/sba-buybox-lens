@@ -55,6 +55,24 @@ class AskDataQuestionTests(unittest.TestCase):
         self.assertIn("561730", user_message)
 
     @patch("data_questions.requests.post")
+    def test_ask_data_question_prompt_requires_naics_codes_not_bare_names(self, post):
+        # Regression test: the prompt must tell the model to resolve industry
+        # names/aliases to NAICS codes itself, matching the reliable pattern
+        # already used by ai_filters.suggest_filters, instead of permitting it
+        # to return a bare name our validator cannot match.
+        response = Mock()
+        response.json.return_value = {
+            "choices": [{"message": {"content": '{"question_type": "summary"}'}}]
+        }
+        post.return_value = response
+
+        ask_data_question("How many landscaping loans are there?", "test-key", None, None)
+
+        system_prompt = post.call_args.kwargs["json"]["messages"][0]["content"]
+        self.assertIn("resolve any industry name or alias", system_prompt)
+        self.assertNotIn("industry names the question names", system_prompt)
+
+    @patch("data_questions.requests.post")
     def test_ask_data_question_rejects_non_json_object(self, post):
         response = Mock()
         response.json.return_value = {
@@ -187,6 +205,117 @@ class ValidateQuestionRequestTests(unittest.TestCase):
         )
         self.assertEqual(result["industries"], [561730])
         self.assertEqual(result["invalid_industries"], ["999999"])
+
+    def test_unresolved_industry_name_asks_for_clarification_instead_of_all_industries(self):
+        # Regression test: the AI prompt now asks for NAICS codes only, but if
+        # it ever still returns a bare name ("landscaping") that cannot be
+        # matched, the question must not silently become "all industries."
+        result = validate_question_request(
+            {
+                "question_type": "ranking",
+                "rank_by": "lender",
+                "industries_mentioned": True,
+                "industries": ["landscaping"],
+            },
+            self.industry_codes,
+            self.states,
+            self.scope,
+            None,
+        )
+        self.assertTrue(result["needs_clarification"])
+        self.assertIn("landscaping", result["clarification_question"])
+        # The failure response must not describe an "industries" scope at all,
+        # so the app cannot mistake it for a successful all-industries answer.
+        self.assertNotIn("industries", result)
+
+    def test_unresolved_industry_name_does_not_overwrite_valid_previous_request(self):
+        # The caller only promotes an answered turn's request to follow-up
+        # context; a clarification response carries no "industries" field for
+        # it to copy, so a prior successful landscaping request stays intact.
+        previous_request = {
+            "industries": [561730],
+            "industry_groups": [],
+            "states": ["MA"],
+            "min_amount": 1000,
+            "max_amount": 5_000_000,
+        }
+        result = validate_question_request(
+            {
+                "question_type": "ranking",
+                "rank_by": "lender",
+                "industries_mentioned": True,
+                "industries": ["landscaping"],
+            },
+            self.industry_codes,
+            self.states,
+            self.scope,
+            previous_request,
+        )
+        self.assertTrue(result["needs_clarification"])
+        self.assertNotIn("industries", result)
+        # The previous request dict itself is untouched by this failed turn.
+        self.assertEqual(previous_request["industries"], [561730])
+
+    def test_landscaping_code_resolves_and_follow_up_state_change_preserves_it(self):
+        # End-to-end regression for the reported bug: a correctly resolved
+        # landscaping question followed by a state-only follow-up must keep
+        # the same industry and ranking type, changing only the state.
+        first = validate_question_request(
+            {
+                "question_type": "ranking",
+                "rank_by": "lender",
+                "industries_mentioned": True,
+                "industries": ["561730"],
+                "states_mentioned": True,
+                "states": ["MA"],
+            },
+            self.industry_codes,
+            self.states,
+            self.scope,
+            None,
+        )
+        self.assertFalse(first["needs_clarification"])
+        self.assertEqual(first["industries"], [561730])
+        self.assertEqual(first["states"], ["MA"])
+
+        follow_up = validate_question_request(
+            {
+                "question_type": "ranking",
+                "rank_by": "lender",
+                "states_mentioned": True,
+                "states": ["CA"],
+            },
+            self.industry_codes,
+            self.states,
+            self.scope,
+            first,
+        )
+        self.assertFalse(follow_up["needs_clarification"])
+        self.assertEqual(follow_up["industries"], [561730])
+        self.assertEqual(follow_up["rank_by"], "lender")
+        self.assertEqual(follow_up["states"], ["CA"])
+
+        explicit_california = validate_question_request(
+            {
+                "question_type": "ranking",
+                "rank_by": "lender",
+                "industries_mentioned": True,
+                "industries": ["561730"],
+                "states_mentioned": True,
+                "states": ["CA"],
+            },
+            self.industry_codes,
+            self.states,
+            self.scope,
+            None,
+        )
+        # The follow-up must match an explicit, differently-worded question
+        # about the same industry, state, and ranking under identical filters.
+        self.assertEqual(follow_up["industries"], explicit_california["industries"])
+        self.assertEqual(follow_up["states"], explicit_california["states"])
+        self.assertEqual(follow_up["rank_by"], explicit_california["rank_by"])
+        self.assertEqual(follow_up["min_amount"], explicit_california["min_amount"])
+        self.assertEqual(follow_up["max_amount"], explicit_california["max_amount"])
 
     def test_broad_prefix_expands_to_a_compact_group(self):
         result = validate_question_request(

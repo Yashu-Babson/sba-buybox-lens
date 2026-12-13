@@ -215,7 +215,9 @@ def ask_data_question(
         "null to use the default of 10), year_type (\"calendar\" or \"fiscal\", or "
         "null to use the fiscal year), industries_mentioned (true if the question "
         "names specific industries, else false), industries (array of NAICS code "
-        "strings or industry names the question names; empty array means all "
+        "strings; resolve any industry name or alias the question uses to its "
+        "matching NAICS code yourself, using your own knowledge of NAICS "
+        "classifications and the aliases below; empty array means all "
         "industries), states_mentioned (true if the question names specific "
         "borrower states, else false), states (array of two-letter state "
         "abbreviations the question names; empty array means all states), "
@@ -354,6 +356,22 @@ def validate_question_request(
         proposed_industries, industry_codes
     )
     industries_mentioned = bool(suggestion.get("industries_mentioned"))
+    # A question that names an industry but resolves to nothing must not
+    # silently fall back to "all industries"; ask instead of guessing, and
+    # leave any existing follow-up context (a prior validated request)
+    # untouched by not returning a full request here.
+    if industries_mentioned and proposed_industries and not valid_industries:
+        named = ", ".join(str(code) for code in proposed_industries)
+        return {
+            "needs_clarification": True,
+            "clarification_question": (
+                f"I couldn't match \"{named}\" to a specific industry in this "
+                "database. Which industry did you mean?"
+            ),
+            "is_unsupported": False,
+            "unsupported_reason": None,
+            "question_type": question_type,
+        }
     industries = _resolve_scoped_field(
         industries_mentioned, valid_industries, previous_request, scope["industries"], "industries"
     )
