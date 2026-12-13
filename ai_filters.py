@@ -2,6 +2,7 @@
 
 import json
 import math
+import re
 from typing import Any
 
 import requests
@@ -96,6 +97,28 @@ NAICS_SECTOR_NAMES = {
 }
 
 
+# Matches a two-digit NAICS sector hyphen/en-dash range such as "31-33" or
+# "31\u201333", which the AI occasionally returns for a sector that spans
+# multiple two-digit prefixes (Manufacturing, Retail Trade, Transportation
+# and Warehousing) instead of listing each prefix as its own array entry.
+_SECTOR_RANGE_PATTERN = re.compile(r"^(\d{2})\s*[-\u2013\u2014]\s*(\d{2})$")
+
+
+def _expand_sector_range(normalized_code: str) -> list[str]:
+    """Expand a two-digit sector range string into its individual two-digit
+    prefixes, e.g. "31-33" -> ["31", "32", "33"]. Returns the code unchanged
+    (as a single-item list) if it is not a small, well-formed range."""
+    match = _SECTOR_RANGE_PATTERN.match(normalized_code)
+    if not match:
+        return [normalized_code]
+    start, end = int(match.group(1)), int(match.group(2))
+    # No official NAICS sector spans more than 3 two-digit codes; a wider
+    # or reversed range is treated as unrecognized instead of guessed at.
+    if start > end or end - start > 2:
+        return [normalized_code]
+    return [str(prefix).zfill(2) for prefix in range(start, end + 1)]
+
+
 def _match_naics_codes(
     proposed_codes: list[Any], industry_codes: list[Any]
 ) -> tuple[list[Any], list[str], list[dict[str, Any]]]:
@@ -109,10 +132,23 @@ def _match_naics_codes(
     instead of being dropped. Each such expansion is also reported as a
     group (the proposed prefix and the database codes it matched) so a
     caller can present it as one compact item instead of one row per code.
+
+    The AI sometimes instead collapses a multi-prefix sector into one
+    hyphenated range string (e.g. "31-33"); that is expanded into its
+    individual two-digit prefixes before matching, same as if the AI had
+    listed each prefix separately.
     """
     known_codes = {}
     for code in industry_codes:
         known_codes[str(code).strip()] = code
+
+    def _match_single_prefix(normalized_code):
+        prefix_matches = [
+            database_code
+            for known_code, database_code in known_codes.items()
+            if known_code.startswith(normalized_code)
+        ]
+        return prefix_matches
 
     valid_codes = []
     invalid_codes = []
@@ -124,24 +160,25 @@ def _match_naics_codes(
                 database_code = known_codes[normalized_code]
                 if database_code not in valid_codes:
                     valid_codes.append(database_code)
-            elif normalized_code.isdigit():
-                prefix_matches = [
-                    database_code
-                    for known_code, database_code in known_codes.items()
-                    if known_code.startswith(normalized_code)
-                ]
-                if prefix_matches:
-                    group_codes = []
-                    for database_code in prefix_matches:
-                        if database_code not in valid_codes:
-                            valid_codes.append(database_code)
-                        group_codes.append(database_code)
-                    groups.append(
-                        {"prefix": normalized_code, "codes": group_codes}
-                    )
-                else:
-                    invalid_codes.append(normalized_code)
-            else:
+                continue
+            expanded_prefixes = (
+                [normalized_code]
+                if normalized_code.isdigit()
+                else _expand_sector_range(normalized_code)
+            )
+            matched_any_prefix = False
+            for prefix in expanded_prefixes:
+                prefix_matches = _match_single_prefix(prefix)
+                if not prefix_matches:
+                    continue
+                matched_any_prefix = True
+                group_codes = []
+                for database_code in prefix_matches:
+                    if database_code not in valid_codes:
+                        valid_codes.append(database_code)
+                    group_codes.append(database_code)
+                groups.append({"prefix": prefix, "codes": group_codes})
+            if not matched_any_prefix:
                 invalid_codes.append(normalized_code)
         else:
             invalid_codes.append(str(code))

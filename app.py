@@ -3021,16 +3021,22 @@ def _(mo):
     ask_error_message, set_ask_error_message = mo.state(None, allow_self_loops=True)
     ask_previous_question, set_ask_previous_question = mo.state(None, allow_self_loops=True)
     ask_previous_request, set_ask_previous_request = mo.state(None, allow_self_loops=True)
+    # Holds the original question text while a clarification is outstanding,
+    # so a short reply like "Loan count" can be combined with it instead of
+    # being interpreted as its own, incomplete standalone question.
+    ask_pending_question, set_ask_pending_question = mo.state(None, allow_self_loops=True)
     return (
         ask_error_message,
         ask_history,
         ask_job,
+        ask_pending_question,
         ask_previous_question,
         ask_previous_request,
         ask_question_text,
         set_ask_error_message,
         set_ask_history,
         set_ask_job,
+        set_ask_pending_question,
         set_ask_previous_question,
         set_ask_previous_request,
         set_ask_question_text,
@@ -3060,6 +3066,7 @@ def _(amount_valid, mo, search_submitted):
 def _(
     ask_data_question,
     ask_history,
+    ask_pending_question,
     ask_previous_question,
     ask_previous_request,
     ask_question_text,
@@ -3069,6 +3076,7 @@ def _(
     set_ask_error_message,
     set_ask_history,
     set_ask_job,
+    set_ask_pending_question,
     set_ask_previous_question,
     set_ask_previous_request,
     set_ask_question_text,
@@ -3094,6 +3102,7 @@ def _(
                 openrouter_api_key,
                 ask_previous_question(),
                 ask_previous_request(),
+                ask_pending_question(),
             )
             set_ask_job((question, ask_scope_selector.value, future))
 
@@ -3108,8 +3117,10 @@ def _(
         )
 
     def fill_ask_example_three(_click):
+        # Spelling out "by loan count" keeps this example from landing on the
+        # metric-clarification question, so clicking it produces a result.
         set_ask_question_text(
-            "How has manufacturing lending in California changed by year?"
+            "How has manufacturing lending in California changed by year, by loan count?"
         )
 
     def fill_ask_example_four(_click):
@@ -3125,6 +3136,7 @@ def _(
         # after a Clear starts fresh instead of reusing the old conversation.
         set_ask_previous_question(None)
         set_ask_previous_request(None)
+        set_ask_pending_question(None)
         set_ask_question_text("")
 
     ask_question_form = mo.ui.text(
@@ -3151,7 +3163,7 @@ def _(
             ),
             mo.ui.button(
                 on_click=fill_ask_example_three,
-                label="How has manufacturing lending in California changed by year?",
+                label="How has manufacturing lending in California changed by year, by loan count?",
             ),
             mo.ui.button(
                 on_click=fill_ask_example_four,
@@ -3229,6 +3241,7 @@ def _(
     amount_valid,
     ask_history,
     ask_job,
+    ask_pending_question,
     ask_previous_request,
     ask_progress_refresh,
     con,
@@ -3248,6 +3261,7 @@ def _(
     selected_states,
     set_ask_history,
     set_ask_job,
+    set_ask_pending_question,
     set_ask_previous_question,
     set_ask_previous_request,
     state_options,
@@ -3347,6 +3361,21 @@ def _(
                             "clarification_question": ask_validated["clarification_question"],
                         }
                     )
+                    # Keep the original question text across repeated rounds of
+                    # clarification (a pending question already in progress),
+                    # so a later short reply still combines with the question
+                    # that actually needed answering, not with an interim reply.
+                    pending_original_question = (
+                        ask_pending_question()["question"]
+                        if ask_pending_question() is not None
+                        else ask_question_value
+                    )
+                    set_ask_pending_question(
+                        {
+                            "question": pending_original_question,
+                            "clarification_question": ask_validated["clarification_question"],
+                        }
+                    )
                     set_ask_job(None)
                 elif ask_validated["is_unsupported"]:
                     append_ask_turn(
@@ -3357,6 +3386,7 @@ def _(
                             "unsupported_reason": ask_validated["unsupported_reason"],
                         }
                     )
+                    set_ask_pending_question(None)
                     set_ask_job(None)
                 else:
                     ask_results = run_question(
@@ -3373,9 +3403,22 @@ def _(
                     )
                     # Only a fully answered question becomes follow-up context, so a
                     # clarification or an error does not silently change the topic
-                    # of the next "What about California?"-style question.
-                    set_ask_previous_question(ask_question_value)
+                    # of the next "What about California?"-style question. When
+                    # this answer completed a pending clarification, the original
+                    # question (not the short reply, e.g. "Loan count") is kept as
+                    # the follow-up topic, so the next question's prompt context
+                    # stays meaningful.
+                    previous_question_text = (
+                        ask_pending_question()["question"]
+                        if ask_pending_question() is not None
+                        else ask_question_value
+                    )
+                    set_ask_previous_question(previous_question_text)
                     set_ask_previous_request(ask_validated)
+                    # A fully answered question resolves any outstanding
+                    # clarification, so the next short reply is not mistakenly
+                    # combined with an already-settled question.
+                    set_ask_pending_question(None)
                     set_ask_job(None)
     return
 

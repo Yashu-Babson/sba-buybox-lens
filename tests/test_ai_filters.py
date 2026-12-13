@@ -170,6 +170,31 @@ class SuggestFiltersTests(unittest.TestCase):
         self.assertEqual(sorted(valid), [336411, 336412])
         self.assertEqual(invalid, [])
 
+    def test_validate_naics_codes_expands_a_hyphenated_sector_range(self):
+        # Regression test: the AI sometimes collapses a multi-prefix sector
+        # into one hyphenated range string (e.g. "31-33" for Manufacturing)
+        # instead of listing "31", "32", "33" separately. That range must
+        # still resolve to every matching database code, not be dropped as
+        # unrecognized (which previously forced a spurious clarification
+        # question for a manufacturing-trend "Ask about the data" question).
+        industry_codes = [336411, 311111, 327910, 541320, 561730]
+
+        valid, invalid = validate_naics_codes(["31-33"], industry_codes)
+
+        self.assertEqual(sorted(valid), [311111, 327910, 336411])
+        self.assertEqual(invalid, [])
+
+    def test_validate_naics_codes_rejects_an_oversized_or_reversed_range(self):
+        # A range wider than any real NAICS sector, or a reversed range, is
+        # not guessed at; it is reported as unrecognized like any other
+        # unmatched code.
+        industry_codes = [336411, 311111]
+
+        valid, invalid = validate_naics_codes(["10-99", "40-20"], industry_codes)
+
+        self.assertEqual(valid, [])
+        self.assertEqual(sorted(invalid), ["10-99", "40-20"])
+
     def test_validate_naics_codes_still_rejects_unmatched_codes(self):
         industry_codes = [336411, 541320]
 

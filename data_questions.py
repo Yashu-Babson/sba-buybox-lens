@@ -182,8 +182,17 @@ def ask_data_question(
     api_key: str,
     previous_question: str | None,
     previous_request: dict[str, Any] | None,
+    pending_clarification: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Call the configured OpenRouter model and return its raw, unvalidated JSON."""
+    """Call the configured OpenRouter model and return its raw, unvalidated JSON.
+
+    `pending_clarification`, when not None, is {"question": the original
+    question that needed clarification, "clarification_question": the
+    question we asked back}. It is only set while a clarification is still
+    outstanding, so the model can combine a short reply (for example "Loan
+    count") with the original question it belongs to, instead of that reply
+    being interpreted as its own unrelated, incomplete question.
+    """
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
@@ -199,6 +208,21 @@ def ask_data_question(
             "Previous validated request (JSON), for follow-up questions: "
             + json.dumps(previous_request)
         )
+    if pending_clarification is not None:
+        context_lines.append(
+            "The question \""
+            + pending_clarification["question"]
+            + "\" needed clarification: \""
+            + pending_clarification["clarification_question"]
+            + "\". If the new question below answers that clarification (for "
+            "example a single word like \"Loan count\" or \"Massachusetts\"), "
+            "combine it with that original question to build one complete, "
+            "standalone structured request for the original question, and set "
+            "is_follow_up to false, since the combined request fully "
+            "re-describes its own scope. If the new question below is clearly "
+            "unrelated to that pending clarification, ignore this note and "
+            "interpret it as its own new question instead."
+        )
     context_lines.append(f"New question: {question}")
 
     system_prompt = (
@@ -213,7 +237,8 @@ def ask_data_question(
         "rank_by (one of \"lender\", \"industry\", \"state\", or null, required for "
         "ranking), limit (a small integer for how many ranked results to show, or "
         "null to use the default of 10), year_type (\"calendar\" or \"fiscal\", or "
-        "null to use the fiscal year), industries_mentioned (true if the question "
+        "null to use the fiscal year), is_follow_up (boolean, required), "
+        "industries_mentioned (true if the question "
         "names specific industries, else false), industries (array of NAICS code "
         "strings; resolve any industry name or alias the question uses to its "
         "matching NAICS code yourself, using your own knowledge of NAICS "
@@ -231,11 +256,22 @@ def ask_data_question(
         "and is named for the calendar year it ends in; use it unless the question "
         "clearly asks for calendar years. "
         + _naics_alias_hints()
-        + " If a follow-up question (for example 'What about California?') does "
-        "not restate the industries, states, or amount, set the matching "
-        "_mentioned flag to false so the app reuses the previous validated "
-        "request; set it to true only for the value the question actually "
-        "changes. Ask a clarification_question instead of guessing when the "
+        + " is_follow_up must be true only when this question continues the same "
+        "topic as the previous question without restating its own full criteria "
+        "(for example 'What about California?' or 'Only loans between $200,000 "
+        "and $2 million'). Set is_follow_up to false for a new, standalone "
+        "question, even right after another one — including one that says "
+        "'nationwide' or 'across the country' (which must clear any previous "
+        "state filter), or a new ranking across industries, lenders, or states "
+        "that does not name the same industries as before (which must not keep "
+        "industries from a previous comparison unless this question repeats "
+        "them). When is_follow_up is true and a follow-up question (for example "
+        "'What about California?') does not restate the industries, states, or "
+        "amount, set the matching _mentioned flag to false so the app reuses "
+        "the previous validated request; set it to true only for the value the "
+        "question actually changes. When is_follow_up is false, set every "
+        "_mentioned flag from this question alone — never from the previous "
+        "one. Ask a clarification_question instead of guessing when the "
         "industry, metric, or follow-up reference is ambiguous. Use "
         "question_type \"unsupported\" for anything this database cannot answer, "
         "such as eligibility, approval odds, or topics unrelated to recorded SBA "
@@ -286,10 +322,23 @@ def validate_question_request(
     a one-sided amount the question did mention (e.g. "no higher than
     $500,000"). "industry_groups" is usually an empty list, unless the scope
     itself came from a submitted search that already included a broad sector.
+
+    `previous_request` is only ever used to fill in an unmentioned value when
+    the suggestion's own "is_follow_up" flag is true. A standalone question
+    (is_follow_up is false) always falls back to `scope`, so a brand-new
+    question never silently inherits industries, states, or an amount range
+    from an earlier, unrelated question.
     """
     question_type = suggestion.get("question_type")
     if question_type not in QUESTION_TYPES:
         question_type = "unsupported"
+
+    # A standalone new question (is_follow_up false) must never inherit an
+    # unmentioned industry, state, or amount from an earlier, unrelated
+    # question; it falls back to `scope` instead, same as the very first
+    # question of a conversation.
+    is_follow_up = bool(suggestion.get("is_follow_up"))
+    effective_previous_request = previous_request if is_follow_up else None
 
     clarification_question = suggestion.get("clarification_question")
     if not isinstance(clarification_question, str) or not clarification_question.strip():
@@ -373,14 +422,18 @@ def validate_question_request(
             "question_type": question_type,
         }
     industries = _resolve_scoped_field(
-        industries_mentioned, valid_industries, previous_request, scope["industries"], "industries"
+        industries_mentioned,
+        valid_industries,
+        effective_previous_request,
+        scope["industries"],
+        "industries",
     )
     # A broad sector (for example "manufacturing") can expand to hundreds of
     # codes; carry its compact group alongside the codes so every display of
     # this request can show one group label instead of hundreds of names.
     if not industries_mentioned:
-        if previous_request is not None:
-            industry_groups = previous_request.get("industry_groups", [])
+        if effective_previous_request is not None:
+            industry_groups = effective_previous_request.get("industry_groups", [])
         else:
             industry_groups = scope.get("industry_groups", [])
 
@@ -390,7 +443,7 @@ def validate_question_request(
     valid_states, invalid_states = _validate_states(proposed_states, states)
     states_mentioned = bool(suggestion.get("states_mentioned"))
     resolved_states = _resolve_scoped_field(
-        states_mentioned, valid_states, previous_request, scope["states"], "states"
+        states_mentioned, valid_states, effective_previous_request, scope["states"], "states"
     )
 
     amount_mentioned = bool(suggestion.get("amount_mentioned"))
@@ -404,9 +457,9 @@ def validate_question_request(
         # with the dataset's own min or max dollar amount.
         min_amount = proposed_min if proposed_min is not None else scope["dataset_min_amount"]
         max_amount = proposed_max if proposed_max is not None else scope["dataset_max_amount"]
-    elif previous_request is not None:
-        min_amount = previous_request["min_amount"]
-        max_amount = previous_request["max_amount"]
+    elif effective_previous_request is not None:
+        min_amount = effective_previous_request["min_amount"]
+        max_amount = effective_previous_request["max_amount"]
     else:
         min_amount = scope["min_amount"]
         max_amount = scope["max_amount"]
@@ -522,10 +575,18 @@ COMPARISON_METRIC_KEYS = {
 }
 
 
+def escape_markdown_dollars(text: str) -> str:
+    """Escape a literal "$" so marimo's markdown renderer (mo.md) shows it as
+    a dollar sign instead of treating two of them on the same line as a
+    $...$ inline-math span (for example "$200,000 to $2,000,000" was being
+    rendered as a broken equation)."""
+    return text.replace("$", "\\$")
+
+
 def format_dollars(amount: float | int | None) -> str:
     if amount is None:
         return "unknown"
-    return f"${amount:,.0f}"
+    return escape_markdown_dollars(f"${amount:,.0f}")
 
 
 def _format_metric_value(metric: str, value: Any) -> str:

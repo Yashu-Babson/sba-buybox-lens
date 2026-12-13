@@ -11,6 +11,7 @@ from data_questions import (
     describe_filters,
     describe_warnings,
     fetch_year_trend,
+    format_dollars,
     run_question,
     validate_question_request,
 )
@@ -82,6 +83,47 @@ class AskDataQuestionTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             ask_data_question("How many loans?", "test-key", None, None)
+
+    @patch("data_questions.requests.post")
+    def test_ask_data_question_prompt_requires_is_follow_up(self, post):
+        # Regression test: the model must explicitly decide is_follow_up so
+        # a new standalone question (e.g. "nationwide") cannot silently
+        # inherit an earlier, unrelated question's filters.
+        response = Mock()
+        response.json.return_value = {
+            "choices": [{"message": {"content": '{"question_type": "summary"}'}}]
+        }
+        post.return_value = response
+
+        ask_data_question("How many loans are there?", "test-key", None, None)
+
+        system_prompt = post.call_args.kwargs["json"]["messages"][0]["content"]
+        self.assertIn("is_follow_up", system_prompt)
+        self.assertIn("nationwide", system_prompt)
+
+    @patch("data_questions.requests.post")
+    def test_ask_data_question_includes_pending_clarification_context(self, post):
+        # Regression test: while a clarification is outstanding, a short
+        # reply (e.g. "Loan count") must be combined with the original
+        # question it belongs to, not interpreted as its own new question.
+        response = Mock()
+        response.json.return_value = {
+            "choices": [{"message": {"content": '{"question_type": "trend"}'}}]
+        }
+        post.return_value = response
+        pending_clarification = {
+            "question": "How has manufacturing lending in California changed by year?",
+            "clarification_question": "Would you like this by loan count or total approved dollars?",
+        }
+
+        ask_data_question(
+            "Loan count", "test-key", None, None, pending_clarification
+        )
+
+        user_message = post.call_args.kwargs["json"]["messages"][-1]["content"]
+        self.assertIn("How has manufacturing lending in California changed by year?", user_message)
+        self.assertIn("Would you like this by loan count", user_message)
+        self.assertIn("New question: Loan count", user_message)
 
 
 class ValidateQuestionRequestTests(unittest.TestCase):
@@ -180,7 +222,12 @@ class ValidateQuestionRequestTests(unittest.TestCase):
             "max_amount": 5_000_000,
         }
         result = validate_question_request(
-            {"question_type": "summary", "states_mentioned": True, "states": ["CA"]},
+            {
+                "question_type": "summary",
+                "is_follow_up": True,
+                "states_mentioned": True,
+                "states": ["CA"],
+            },
             self.industry_codes,
             self.states,
             self.scope,
@@ -190,6 +237,59 @@ class ValidateQuestionRequestTests(unittest.TestCase):
         self.assertEqual(result["industry_groups"], previous_request["industry_groups"])
         # The mentioned field (states) is overridden; the unmentioned one (industries) carries over.
         self.assertEqual(result["states"], ["CA"])
+
+    def test_standalone_question_does_not_reuse_previous_request(self):
+        # Regression test: a new, standalone question (is_follow_up false)
+        # must fall back to `scope`, never to an earlier unrelated question's
+        # industries/states/amount, even if it omits an is_follow_up key
+        # entirely (treated as false) or explicitly sets it to false.
+        previous_request = {
+            "industries": [238220],
+            "industry_groups": [],
+            "states": ["MA"],
+            "min_amount": 1000,
+            "max_amount": 5_000_000,
+        }
+        scope = dict(self.scope, industries=[], states=[])
+        result = validate_question_request(
+            {"question_type": "ranking", "rank_by": "industry", "is_follow_up": False},
+            self.industry_codes,
+            self.states,
+            scope,
+            previous_request,
+        )
+        self.assertEqual(result["industries"], [])
+        self.assertEqual(result["states"], [])
+        self.assertEqual(result["min_amount"], scope["min_amount"])
+        self.assertEqual(result["max_amount"], scope["max_amount"])
+
+    def test_nationwide_ranking_clears_previous_state_filter(self):
+        # Regression test for the reported bug: a standalone "nationwide"
+        # ranking question must clear a previous question's state filter
+        # instead of silently keeping it.
+        previous_request = {
+            "industries": [561730, 238220],
+            "industry_groups": [],
+            "states": ["MA"],
+            "min_amount": 1000,
+            "max_amount": 5_000_000,
+        }
+        scope = dict(self.scope, industries=[], states=[])
+        result = validate_question_request(
+            {
+                "question_type": "ranking",
+                "rank_by": "industry",
+                "is_follow_up": False,
+                "states_mentioned": False,
+                "industries_mentioned": False,
+            },
+            self.industry_codes,
+            self.states,
+            scope,
+            previous_request,
+        )
+        self.assertEqual(result["states"], [])
+        self.assertEqual(result["industries"], [])
 
     def test_mentioned_industries_are_validated_against_the_database(self):
         result = validate_question_request(
@@ -282,6 +382,7 @@ class ValidateQuestionRequestTests(unittest.TestCase):
             {
                 "question_type": "ranking",
                 "rank_by": "lender",
+                "is_follow_up": True,
                 "states_mentioned": True,
                 "states": ["CA"],
             },
@@ -367,7 +468,7 @@ class ValidateQuestionRequestTests(unittest.TestCase):
             "max_amount": 800_000,
         }
         result = validate_question_request(
-            {"question_type": "summary"},
+            {"question_type": "summary", "is_follow_up": True},
             self.industry_codes,
             self.states,
             self.scope,
@@ -534,6 +635,20 @@ class RunQuestionAndTrendTests(unittest.TestCase):
         }
         with self.assertRaises(ValueError):
             run_question(self.con, request, self.dataset_min_date, self.dataset_max_date)
+
+
+class FormatDollarsTests(unittest.TestCase):
+    def test_dollar_sign_is_escaped_for_markdown_rendering(self):
+        # Regression test: an unescaped "$" lets marimo's markdown renderer
+        # pair two dollar signs on the same line (e.g. the filters summary
+        # "$200,000 to $2,000,000") as a KaTeX inline-math span instead of
+        # showing literal dollar signs.
+        text = format_dollars(200_000)
+        self.assertEqual(text, "\\$200,000")
+        self.assertIn("$200,000", text)
+
+    def test_unknown_amount_is_not_escaped(self):
+        self.assertEqual(format_dollars(None), "unknown")
 
 
 class DescribeFiltersAndWarningsTests(unittest.TestCase):
