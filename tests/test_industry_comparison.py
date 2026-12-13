@@ -244,7 +244,7 @@ class IndustryComparisonTests(unittest.TestCase):
     def test_comparison_example_button_fills_shortlist_without_submitting(self):
         _, definitions = app.run()
         self.assertIn(
-            "Try a comparison: local service businesses.",
+            "Load example comparison",
             definitions["compare_example_button"].text,
         )
         self.assertIsNone(definitions["compare_submission"]())

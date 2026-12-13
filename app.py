@@ -2348,7 +2348,26 @@ def _(
 
     compare_example_button = mo.ui.button(
         on_click=fill_comparison_example,
-        label="Try a comparison: local service businesses.",
+        label="Load example comparison",
+        kind="success",
+    )
+    compare_example_helper_text = mo.md(
+        "Plumbing/HVAC, landscaping, and residential remodeling. Loads "
+        "selections; click Compare industries to see results."
+    ).style({"color": "#405968", "font-size": "0.85rem", "margin-top": "0.35rem"})
+    # marimo's button colors come from its own internal styling and can't be
+    # overridden with custom CSS, so instead we wrap the button in the app's
+    # existing teal-accented card look (background tint, teal left border) to
+    # make it clearly stand out and tie it to the app's teal palette.
+    compare_example_card = mo.vstack(
+        [compare_example_button, compare_example_helper_text]
+    ).style(
+        {
+            "background-color": "#f2f7f8",
+            "border-left": "3px solid #087e8b",
+            "border-radius": "0.45rem",
+            "padding": "0.85rem 1rem",
+        }
     )
 
     _compare_min = compare_minimum()
@@ -2495,7 +2514,7 @@ def _(
     )
     compare_fields = mo.vstack(
         [
-            compare_example_button,
+            compare_example_card,
             mo.md("**Selected industries**"),
             compare_industry_count,
             *compare_selected_rows,
