@@ -4,7 +4,14 @@ from datetime import date
 import duckdb
 
 from app import app
-from industry_comparison import compare_industries
+from industry_comparison import (
+    compare_industries,
+    comparison_result_text,
+    comparison_sample_note,
+    industry_loan_counts,
+    industry_options_with_preview_counts,
+    should_offer_all_states,
+)
 
 
 def find_elements(container, component_name):
@@ -144,6 +151,58 @@ class IndustryComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "minimum loan amount"):
             compare_industries(self.con, [1001, 1002], [], 5_000_000, 0)
 
+    def test_industry_loan_counts_groups_by_code_with_one_query(self):
+        counts = industry_loan_counts(self.con, [], 0, 5_000_000)
+        # 1003 has no loans at all, so it is simply absent from the dict.
+        self.assertEqual(counts, {1001: 2, 1002: 4})
+        self.assertNotIn(1003, counts)
+
+    def test_industry_loan_counts_applies_state_and_amount_filters(self):
+        ca_counts = industry_loan_counts(self.con, ["CA"], 0, 5_000_000)
+        self.assertEqual(ca_counts, {1001: 1, 1002: 2})
+
+        narrow_counts = industry_loan_counts(self.con, [], 500_000, 5_000_000)
+        self.assertEqual(narrow_counts, {1001: 1, 1002: 2})
+
+    def test_comparison_result_text_is_explicit_including_zero(self):
+        self.assertEqual(comparison_result_text(0), "0 matching loans")
+        self.assertEqual(comparison_result_text(1), "1 matching loan")
+        self.assertEqual(comparison_result_text(347), "347 matching loans")
+
+    def test_comparison_sample_note_flags_only_small_nonzero_samples(self):
+        self.assertEqual(comparison_sample_note(0), "")
+        self.assertEqual(comparison_sample_note(9), "Small sample (fewer than 10 loans)")
+        self.assertEqual(comparison_sample_note(10), "")
+        self.assertEqual(comparison_sample_note(500), "")
+
+    def test_should_offer_all_states(self):
+        zero_match_results = [{"loan_count": 0}, {"loan_count": 5}]
+        all_match_results = [{"loan_count": 3}, {"loan_count": 5}]
+        self.assertTrue(should_offer_all_states(["MA"], zero_match_results))
+        self.assertFalse(should_offer_all_states([], zero_match_results))
+        self.assertFalse(should_offer_all_states(["MA"], all_match_results))
+
+    def test_industry_options_with_preview_counts(self):
+        search_options = {"Industry A (1001)": 1001, "Industry B (1002)": 1002}
+        counts = {1001: 2}
+        augmented = industry_options_with_preview_counts(search_options, counts)
+        self.assertEqual(
+            set(augmented.keys()),
+            {
+                "Industry A (1001) · 2 matching loans (preview)",
+                "Industry B (1002) · 0 matching loans (preview)",
+            },
+        )
+        self.assertEqual(
+            augmented["Industry A (1001) · 2 matching loans (preview)"], 1001
+        )
+        # None signals the filters are invalid/unknown; labels pass through
+        # unchanged rather than showing a misleading count.
+        self.assertEqual(
+            industry_options_with_preview_counts(search_options, None),
+            search_options,
+        )
+
     def test_app_shortlist_add_remove_readd_and_independent_filters(self):
         _, definitions = app.run()
         self.assertEqual(definitions["compare_industries_selected"](), [])
@@ -182,10 +241,39 @@ class IndustryComparisonTests(unittest.TestCase):
         self.assertEqual(definitions["search_request"](), submitted_search)
         self.assertEqual(definitions["compare_states"](), ["MA"])
 
+    def test_comparison_example_button_fills_shortlist_without_submitting(self):
+        _, definitions = app.run()
+        self.assertIn(
+            "Try a comparison: local service businesses.",
+            definitions["compare_example_button"].text,
+        )
+        self.assertIsNone(definitions["compare_submission"]())
+
+        definitions["fill_comparison_example"](1)
+
+        # The real NAICS codes for Plumbing/HVAC, Landscaping, and
+        # Residential Remodelers, confirmed to exist in the industries table.
+        self.assertEqual(
+            definitions["compare_industries_selected"](),
+            [238220, 561730, 236118],
+        )
+        self.assertTrue(definitions["compare_draft_changed"]())
+        # Filling the example only populates the draft shortlist; it must
+        # not submit/run the comparison itself.
+        self.assertIsNone(definitions["compare_submission"]())
+        self.assertFalse(definitions["compare_has_results"]())
+
     def test_comparison_hvac_alias_and_status_messages(self):
         _, definitions = app.run()
+        # The default comparison filters span the database's full loan-amount
+        # range with no state filter, so the preview count equals the plain
+        # unfiltered loan count for the code.
+        unfiltered_count = definitions["con"].execute(
+            "SELECT COUNT(*) FROM loans WHERE NaicsCode = 238220"
+        ).fetchone()[0]
         alias_label = (
             "Plumbing, Heating, and Air-Conditioning Contractors (238220) — HVAC"
+            f" · {unfiltered_count:,} matching loans (preview)"
         )
         selector = find_elements(
             definitions["compare_industry_selector"], "marimo-dropdown"

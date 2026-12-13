@@ -174,3 +174,76 @@ def compare_industries(
         )
 
     return {"results": results, "row_counts": row_counts}
+
+
+def industry_loan_counts(
+    con: Any,
+    states: list[str],
+    min_amount: float,
+    max_amount: float,
+) -> dict[int, int]:
+    """Count loans per NAICS code under the given filters, in one query.
+
+    Used to show a live "preview" loan count next to each industry choice
+    in the comparison picker. A NAICS code with no matching loans is simply
+    absent from the returned dict; callers should treat a missing code as 0.
+    """
+    conditions = ["GrossApproval BETWEEN ? AND ?"]
+    params: list[Any] = [min_amount, max_amount]
+    if states:
+        conditions.append("BorrState = ANY(?)")
+        params.append(states)
+    where_clause = " AND ".join(conditions)
+
+    query = f"""
+        SELECT NaicsCode, COUNT(*) AS loan_count
+        FROM loans
+        WHERE {where_clause}
+        GROUP BY NaicsCode
+    """
+    rows = con.execute(query, params).fetchall()
+    return {row[0]: row[1] for row in rows}
+
+
+def comparison_result_text(loan_count: int) -> str:
+    """Build the explicit comparison-row result text, for example
+    "0 matching loans" or "347 matching loans"."""
+    loan_word = "loan" if loan_count == 1 else "loans"
+    return f"{loan_count:,} matching {loan_word}"
+
+
+def comparison_sample_note(loan_count: int) -> str:
+    """Flag a comparison row with fewer than 10 matching loans (but more
+    than zero, which is already explicit via comparison_result_text)."""
+    if 0 < loan_count < 10:
+        return "Small sample (fewer than 10 loans)"
+    return ""
+
+
+def should_offer_all_states(states: list[str], results: list[dict[str, Any]]) -> bool:
+    """True when the comparison has a borrower-state filter applied and at
+    least one selected industry has zero matching loans under it—the case
+    where clearing the state filter may surface matches instead."""
+    return bool(states) and any(result["loan_count"] == 0 for result in results)
+
+
+def industry_options_with_preview_counts(
+    search_options: dict[str, int],
+    counts: dict[int, int] | None,
+) -> dict[str, int]:
+    """Append a live preview loan count to each industry option's label.
+
+    `counts` should come from industry_loan_counts() under the comparison
+    editor's current draft filters. Pass None when those filters are
+    missing or invalid (for example minimum > maximum)—labels are then
+    returned unchanged rather than showing a misleading count.
+    """
+    if counts is None:
+        return dict(search_options)
+    augmented_options = {}
+    for label, code in search_options.items():
+        count = counts.get(code, 0)
+        loan_word = "loan" if count == 1 else "loans"
+        augmented_label = f"{label} · {count:,} matching {loan_word} (preview)"
+        augmented_options[augmented_label] = code
+    return augmented_options

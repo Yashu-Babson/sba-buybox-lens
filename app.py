@@ -18,6 +18,11 @@ def _():
     from industry_comparison import (
         STATUS_LABELS as compare_status_labels,
         compare_industries,
+        comparison_result_text,
+        comparison_sample_note,
+        industry_loan_counts,
+        industry_options_with_preview_counts,
+        should_offer_all_states,
     )
     from lender_exploration import (
         fetch_lender_options,
@@ -56,6 +61,11 @@ def _():
         alt,
         compare_industry,
         compare_status_labels,
+        comparison_result_text,
+        comparison_sample_note,
+        industry_loan_counts,
+        industry_options_with_preview_counts,
+        should_offer_all_states,
         fetch_lender_options,
         fetch_lender_profile,
         dollars_to_thousands,
@@ -2293,6 +2303,9 @@ def _(
     compare_selection_message,
     compare_states,
     compare_state_selector,
+    con,
+    industry_loan_counts,
+    industry_options_with_preview_counts,
     mo,
     set_compare_draft_changed,
     set_compare_has_results,
@@ -2328,9 +2341,39 @@ def _(
             set_compare_draft_changed(True)
             set_compare_selection_message(None)
 
+    def fill_comparison_example(_):
+        set_compare_industries_selected([238220, 561730, 236118])
+        set_compare_draft_changed(True)
+        set_compare_selection_message(None)
+
+    compare_example_button = mo.ui.button(
+        on_click=fill_comparison_example,
+        label="Try a comparison: local service businesses.",
+    )
+
+    _compare_min = compare_minimum()
+    _compare_max = compare_maximum()
+    if (
+        _compare_min is not None
+        and _compare_max is not None
+        and _compare_min <= _compare_max
+    ):
+        _compare_loan_counts = industry_loan_counts(
+            con,
+            compare_states(),
+            _compare_min * 1000,
+            _compare_max * 1000,
+        )
+    else:
+        _compare_loan_counts = None
+
+    compare_industry_search_options = industry_options_with_preview_counts(
+        industry_search_options(industry_options), _compare_loan_counts
+    )
+
     compare_industry_selector = resettable_search_dropdown(
         mo,
-        industry_search_options(industry_options),
+        compare_industry_search_options,
         compare_industry_selector_index,
         set_compare_industry_selector_index,
         add_comparison_industry,
@@ -2452,10 +2495,17 @@ def _(
     )
     compare_fields = mo.vstack(
         [
+            compare_example_button,
             mo.md("**Selected industries**"),
             compare_industry_count,
             *compare_selected_rows,
             compare_industry_selector,
+            mo.md(
+                "Counts next to each industry are a live preview under the "
+                "borrower state and loan amount filters below; they update as "
+                "you change those filters and do not affect submitted results "
+                "until you click Compare industries."
+            ),
             compare_selection_message
             if compare_selection_message() is not None
             else mo.md(""),
@@ -2493,6 +2543,7 @@ def _(
     return (
         add_comparison_industry,
         compare_button,
+        compare_example_button,
         compare_has_results,
         compare_industries_selected,
         compare_industry_count,
@@ -2502,6 +2553,7 @@ def _(
         comparison_guidance,
         comparison_pending_notice,
         comparison_filters_display,
+        fill_comparison_example,
         remove_comparison_industry,
         submit_comparison,
     )
@@ -2618,8 +2670,13 @@ def _(
     compare_values,
     compare_status_labels,
     compare_metric_selector,
+    comparison_result_text,
+    comparison_sample_note,
     mo,
     pl,
+    set_compare_draft_changed,
+    set_compare_states,
+    should_offer_all_states,
 ):
     if compare_results is not None:
 
@@ -2650,16 +2707,18 @@ def _(
                     f'{_comparison_result["leading_lender"]} '
                     f'({_comparison_result["leading_lender_loan_count"]:,} loans)'
                 )
+            _loan_count = _comparison_result["loan_count"]
             comparison_rows.append(
                 {
                     "Industry": _comparison_result["industry"],
                     "NAICS code": str(_comparison_result["naics_code"]),
-                    "Result": "Matching loans" if has_matches else "No matching loans",
-                    "Loan count": _comparison_result["loan_count"],
+                    "Result": comparison_result_text(_loan_count),
+                    "Loan count": _loan_count,
                     "Total approved dollars": total_dollars_value,
                     "Median approved loan": median_value,
                     "Distinct lender count": _comparison_result["lender_count"],
                     "Leading lender by loan count": leading_lender_text,
+                    "Sample size note": comparison_sample_note(_loan_count),
                 }
             )
 
@@ -2804,8 +2863,39 @@ def _(
                 )
             }
         )
+
+        def _use_all_comparison_states(_):
+            set_compare_states([])
+            set_compare_draft_changed(True)
+
+        if should_offer_all_states(
+            compare_values["states"], compare_results["results"]
+        ):
+            use_all_states_notice = mo.callout(
+                mo.hstack(
+                    [
+                        mo.md(
+                            "One or more selected industries have no matching "
+                            "loans in the selected borrower state(s). Use all "
+                            "states to clear the state filter, then click "
+                            "Compare industries again to update results."
+                        ),
+                        mo.ui.button(
+                            on_click=_use_all_comparison_states,
+                            label="Use all states",
+                        ),
+                    ],
+                    align="center",
+                    justify="start",
+                ),
+                kind="warn",
+            )
+        else:
+            use_all_states_notice = mo.md("")
+
         compare_results_display = mo.vstack(
             [
+                use_all_states_notice,
                 comparison_chart_display,
                 mo.callout(
                     "All recorded loan statuses are included. These figures describe lending activity, not approval odds. When leading lenders tie, the alphabetically earliest BankName is shown.",
