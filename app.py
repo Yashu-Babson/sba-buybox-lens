@@ -617,22 +617,16 @@ def _(
         )
         .configure(**chart_style)
     )
+    industry_detail_table = mo.ui.table(
+        industry_rankings.with_columns(pl.col("NAICS code").cast(pl.String)),
+        selection=None,
+        pagination=None,
+        show_column_summaries=True,
+    )
     industry_panel = mo.vstack(
         [
             mo.hstack([industry_metric_input, industry_limit_input], wrap=True),
             industry_chart if not industry_rankings.is_empty() else mo.md("No industry ranking rows match these filters."),
-            mo.accordion(
-                {
-                    "**View detailed industry data**": mo.ui.table(
-                        industry_rankings.with_columns(
-                            pl.col("NAICS code").cast(pl.String)
-                        ),
-                        selection=None,
-                        pagination=None,
-                        show_column_summaries=True,
-                    )
-                }
-            ),
         ]
     )
 
@@ -664,21 +658,17 @@ def _(
         )
         .configure(**chart_style)
     )
+    state_detail_table = mo.ui.table(
+        state_rankings,
+        selection=None,
+        pagination=None,
+        show_column_summaries=True,
+    )
     state_panel = mo.vstack(
         [
             mo.hstack([state_metric_input, state_limit_input], wrap=True),
             mo.md("Across all borrower states: retains industry, date, and loan-range filters, but ignores the selected borrower states."),
             state_chart if not state_rankings.is_empty() else mo.md("No state ranking rows match these filters."),
-            mo.accordion(
-                {
-                    "**View detailed state data**": mo.ui.table(
-                        state_rankings,
-                        selection=None,
-                        pagination=None,
-                        show_column_summaries=True,
-                    )
-                }
-            ),
         ]
     )
 
@@ -716,19 +706,15 @@ def _(
         )
         .configure(**chart_style)
     )
+    size_detail_table = mo.ui.table(
+        loan_size_distribution,
+        selection=None,
+        pagination=None,
+        show_column_summaries=True,
+    )
     size_panel = mo.vstack(
         [
             size_chart if not loan_size_distribution.is_empty() else mo.md("No loan-size bands match these filters."),
-            mo.accordion(
-                {
-                    "**View detailed loan-size data**": mo.ui.table(
-                        loan_size_distribution,
-                        selection=None,
-                        pagination=None,
-                        show_column_summaries=True,
-                    )
-                }
-            ),
         ],
         gap=0.35,
     )
@@ -760,20 +746,16 @@ def _(
         )
         .configure(**chart_style)
     )
+    lender_detail_table = mo.ui.table(
+        lender_rankings,
+        selection=None,
+        pagination=None,
+        show_column_summaries=True,
+    )
     lender_panel = mo.vstack(
         [
             mo.hstack([lender_metric_input, lender_limit_input], wrap=True),
             lender_chart if not lender_rankings.is_empty() else mo.md("No lender ranking rows match these filters."),
-            mo.accordion(
-                {
-                    "**View detailed lender data**": mo.ui.table(
-                        lender_rankings,
-                        selection=None,
-                        pagination=None,
-                        show_column_summaries=True,
-                    )
-                }
-            ),
         ]
     )
     overview_tabs = mo.ui.tabs(
@@ -832,6 +814,18 @@ def _(
     overview_notice = mo.md(
         '<p class="sba-note">Includes all recorded loan statuses. These figures describe lending activity, not approval odds.</p>'
     )
+    # Keyed by tab label so a detail-data accordion can be built below the tabs.
+    # Note: all four detail tables are shown together here; switching to show
+    # only the table for the active tab is a later cosmetic improvement.
+    overview_detail_items = {
+        "Industries": ("**View detailed industry data**", industry_detail_table),
+        "States": ("**View detailed state data**", state_detail_table),
+        "Loan sizes": ("**View detailed loan-size data**", size_detail_table),
+        "Lenders": ("**View detailed lender data**", lender_detail_table),
+    }
+    overview_detail_accordion = mo.accordion(
+        {label: table for label, table in overview_detail_items.values()}
+    )
     overview_display = mo.vstack(
         [
             mo.Html(
@@ -843,6 +837,7 @@ def _(
             overview_empty_message,
             overview_filter_context,
             overview_tabs,
+            overview_detail_accordion,
             exact_summary_details,
             about_data,
         ],
