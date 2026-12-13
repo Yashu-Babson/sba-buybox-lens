@@ -33,6 +33,8 @@ def _():
     )
     from selection_controls import (
         add_value,
+        compact_industries_summary,
+        group_display_label,
         industry_search_options,
         multi_choice_control,
         remove_value,
@@ -65,6 +67,8 @@ def _():
         requests,
         suggest_filters,
         thousands_to_dollars,
+        compact_industries_summary,
+        group_display_label,
         multi_choice_control,
         industry_search_options,
         resettable_search_dropdown,
@@ -949,7 +953,7 @@ def _(
 
     def fill_example_two(_):
         set_ai_description(
-            "A small manufacturing business in California seeking an SBA loan around $1 million."
+            "A commercial bakery in California seeking an SBA loan around $1 million."
         )
         set_search_draft_changed(True)
 
@@ -972,7 +976,7 @@ def _(
     )
     example_two_button = mo.ui.button(
         on_click=fill_example_two,
-        label="Manufacturing in California",
+        label="Commercial bakery in California",
     )
     example_buttons = mo.hstack(
         [example_one_button, example_two_button],
@@ -1016,6 +1020,9 @@ def _(max_amount_thousands, min_amount_thousands, mo):
     search_industries, set_search_industries = mo.state(
         [], allow_self_loops=True
     )
+    search_industry_groups, set_search_industry_groups = mo.state(
+        [], allow_self_loops=True
+    )
     search_industry_selector, set_search_industry_selector = mo.state(
         0, allow_self_loops=True
     )
@@ -1031,12 +1038,14 @@ def _(max_amount_thousands, min_amount_thousands, mo):
     )
     return (
         search_industries,
+        search_industry_groups,
         search_industry_selector,
         search_maximum,
         search_minimum,
         search_states,
         search_state_selector,
         set_search_industries,
+        set_search_industry_groups,
         set_search_industry_selector,
         set_search_maximum,
         set_search_minimum,
@@ -1081,6 +1090,7 @@ def _(
     set_ai_job,
     set_ai_proposal,
     set_search_industries,
+    set_search_industry_groups,
     set_search_maximum,
     set_search_minimum,
     set_search_states,
@@ -1128,6 +1138,7 @@ def _(
             maximum = max_amount_thousands
 
         set_search_industries(list(suggestion["naics_codes"]))
+        set_search_industry_groups(list(suggestion.get("naics_groups", [])))
         set_search_states(suggested_states)
         set_search_minimum(minimum)
         set_search_maximum(maximum)
@@ -1228,10 +1239,12 @@ def _(
     ai_suggestion,
     ai_status_display,
     ai_proposal,
+    group_display_label,
     industry_options,
     mo,
     OPENROUTER_MODEL,
     search_industries,
+    search_industry_groups,
     search_industry_selector,
     search_maximum,
     search_minimum,
@@ -1240,6 +1253,7 @@ def _(
     set_search_request,
     set_search_draft_changed,
     set_search_industries,
+    set_search_industry_groups,
     set_search_industry_selector,
     set_search_maximum,
     set_search_minimum,
@@ -1288,6 +1302,7 @@ def _(
             {
                 "source": source,
                 "industries": list(search_industries()),
+                "industry_groups": list(search_industry_groups()),
                 "states": list(search_states()),
                 "minimum": search_minimum(),
                 "maximum": search_maximum(),
@@ -1306,6 +1321,8 @@ def _(
         search_options=industry_search_options(industry_options),
         get_active_selector=search_industry_selector,
         set_active_selector=set_search_industry_selector,
+        get_groups=search_industry_groups,
+        set_groups=set_search_industry_groups,
     )
     state_control = multi_choice_control(
         mo,
@@ -1319,19 +1336,27 @@ def _(
     )
     ai_proposal_summary = mo.md("")
     if ai_suggestion is not None:
-        suggested_industry_labels = []
         _proposal_labels_by_code = {}
         for label, _proposal_code in industry_options.items():
             _proposal_labels_by_code[_proposal_code] = label
+        suggested_industry_parts = []
+        _grouped_proposal_codes = set()
+        for _proposal_group in ai_suggestion.get("naics_groups", []):
+            _grouped_proposal_codes.update(_proposal_group["codes"])
+            suggested_industry_parts.append(
+                group_display_label(_proposal_group)
+            )
         for _proposal_code in ai_suggestion["naics_codes"]:
-            suggested_industry_labels.append(
+            if _proposal_code in _grouped_proposal_codes:
+                continue
+            suggested_industry_parts.append(
                 _proposal_labels_by_code.get(
                     _proposal_code, str(_proposal_code)
                 )
             )
         suggested_industries = (
-            ", ".join(suggested_industry_labels)
-            if suggested_industry_labels
+            ", ".join(suggested_industry_parts)
+            if suggested_industry_parts
             else "Not specified"
         )
         suggested_states = (
@@ -1417,6 +1442,7 @@ def _(
     search_submitted = active_search_request is not None
     if search_submitted:
         selected_codes = active_search_request["industries"]
+        selected_groups = active_search_request.get("industry_groups", [])
         selected_states = active_search_request["states"]
         low_thousands = active_search_request["minimum"]
         high_thousands = active_search_request["maximum"]
@@ -1429,6 +1455,7 @@ def _(
         )
     else:
         selected_codes = []
+        selected_groups = []
         selected_states = []
         low_amount = None
         high_amount = None
@@ -1457,6 +1484,7 @@ def _(
         low_amount,
         search_submitted,
         selected_codes,
+        selected_groups,
         selected_states,
     )
 
@@ -1553,6 +1581,7 @@ def _(con, match_count, params, search_submitted, where_clause):
 def _(
     amount_error,
     amount_valid,
+    compact_industries_summary,
     industry_options,
     match_count,
     median_amount,
@@ -1560,6 +1589,7 @@ def _(
     search_draft_changed,
     search_submitted,
     selected_codes,
+    selected_groups,
     selected_states,
     high_amount,
     low_amount,
@@ -1572,12 +1602,11 @@ def _(
         labels_by_code = {}
         for _search_label, _search_code in industry_options.items():
             labels_by_code[_search_code] = _search_label
-        applied_industries = []
-        for _selected_code in selected_codes:
-            applied_industries.append(
-                labels_by_code.get(_selected_code, str(_selected_code))
-            )
-        industries_text = ", ".join(applied_industries) if applied_industries else "All"
+        industries_text, hidden_industry_labels = compact_industries_summary(
+            selected_codes, selected_groups, labels_by_code
+        )
+        if not industries_text:
+            industries_text = "All"
         states_text = ", ".join(selected_states) if selected_states else "All"
         low_amount_text = "not set"
         high_amount_text = "not set"
@@ -1594,6 +1623,18 @@ def _(
                 """
             )
         )
+        if hidden_industry_labels:
+            results_items.append(
+                mo.accordion(
+                    {
+                        "View included industries": mo.md(
+                            "\n".join(
+                                f"- {label}" for label in hidden_industry_labels
+                            )
+                        )
+                    }
+                )
+            )
         if search_draft_changed():
             results_items.append(
                 mo.callout(
@@ -1714,6 +1755,7 @@ def _(alt, match_count, mo, search_submitted, top_lenders):
 @app.cell
 def _(
     alt,
+    compact_industries_summary,
     compare_status_labels,
     con,
     fetch_lender_options,
@@ -1727,6 +1769,7 @@ def _(
     search_submitted,
     amount_valid,
     selected_codes,
+    selected_groups,
     selected_lender,
     selected_states,
     set_selected_lender,
@@ -1800,11 +1843,8 @@ def _(
         _profile_industry_labels = {}
         for _label, _code in industry_options.items():
             _profile_industry_labels[_code] = _label
-        _industries_text = ", ".join(
-            [
-                _profile_industry_labels.get(_code, str(_code))
-                for _code in selected_codes
-            ]
+        _industries_text, _hidden_industry_labels = compact_industries_summary(
+            selected_codes, selected_groups, _profile_industry_labels
         )
         if not _industries_text:
             _industries_text = "All industries"
@@ -1855,6 +1895,18 @@ def _(
                 ),
             ]
         )
+        if _hidden_industry_labels:
+            lender_profile_items.append(
+                mo.accordion(
+                    {
+                        "View included industries": mo.md(
+                            "\n".join(
+                                f"- {label}" for label in _hidden_industry_labels
+                            )
+                        )
+                    }
+                )
+            )
         if _profile_summary["loan_count"] < 5:
             lender_profile_items.append(
                 mo.callout(

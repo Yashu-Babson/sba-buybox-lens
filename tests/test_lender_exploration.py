@@ -213,6 +213,14 @@ class LenderExplorationTests(unittest.TestCase):
         _, definitions = app.run()
         definitions["set_selected_lender"]("Previous lender")
 
+        manufacturing_group = {
+            "name": "Manufacturing",
+            "range_text": "31\u201333",
+            "codes": [336411, 311111],
+        }
+        definitions["set_search_industries"]([336411, 311111])
+        definitions["set_search_industry_groups"]([manufacturing_group])
+
         for button in find_elements(
             definitions["shared_filter_editor"], "marimo-button"
         ):
@@ -226,6 +234,14 @@ class LenderExplorationTests(unittest.TestCase):
         self.assertEqual(
             definitions["search_request"]()["industries"],
             definitions["search_industries"](),
+        )
+        # The submitted snapshot keeps its own copy of the group metadata,
+        # so compact "Applied search filters"/lender profile summaries can
+        # still show "Manufacturing ... N included industries" even if the
+        # live draft's groups later change.
+        self.assertEqual(
+            definitions["search_request"]()["industry_groups"],
+            [manufacturing_group],
         )
 
 

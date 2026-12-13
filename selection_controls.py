@@ -36,6 +36,55 @@ def remove_value(selected_values: list[Any], value: Any) -> list[Any]:
     return updated_values
 
 
+def group_display_label(group: dict[str, Any]) -> str:
+    """Build the compact label for a broad-sector group, for example
+    "Manufacturing (NAICS 31\u201333) \u2014 389 included industries"."""
+    industry_word = "industry" if len(group["codes"]) == 1 else "industries"
+    return (
+        f"{group['name']} (NAICS {group['range_text']}) "
+        f"\u2014 {len(group['codes'])} included {industry_word}"
+    )
+
+
+def compact_industries_summary(
+    codes: list[Any],
+    groups: list[dict[str, Any]],
+    labels_by_code: dict[Any, str],
+) -> tuple[str, list[str]]:
+    """Build a compact "industries" summary for a submitted/applied set of
+    NAICS codes, for display anywhere selected industries are summarized
+    (for example applied search filters or a lender profile).
+
+    Any code covered by a group (for example the hundreds of codes a broad
+    AI-suggested NAICS sector prefix expanded to) is represented once via
+    its compact group_display_label instead of one label per code. Codes
+    that are not part of any group are listed individually, unchanged.
+
+    Returns (summary_text, hidden_labels): summary_text is the compact,
+    comma-joined summary (empty string if codes is empty); hidden_labels is
+    the label for every grouped code, for a caller to show in a collapsed
+    details expander instead of inline.
+    """
+    grouped_codes = set()
+    for group in groups:
+        grouped_codes.update(group["codes"])
+
+    summary_parts = []
+    for group in groups:
+        if any(code in codes for code in group["codes"]):
+            summary_parts.append(group_display_label(group))
+
+    hidden_labels = []
+    for code in codes:
+        label = labels_by_code.get(code, str(code))
+        if code in grouped_codes:
+            hidden_labels.append(label)
+        else:
+            summary_parts.append(label)
+
+    return ", ".join(summary_parts), hidden_labels
+
+
 def resettable_search_dropdown(
     mo: Any,
     options: dict[str, Any] | list[Any],
@@ -84,7 +133,19 @@ def multi_choice_control(
     get_active_selector: Callable[[], int],
     set_active_selector: Callable[[int], None],
     search_options: dict[str, Any] | None = None,
+    get_groups: Callable[[], list[dict[str, Any]]] | None = None,
+    set_groups: Callable[[list[dict[str, Any]]], None] | None = None,
 ) -> Any:
+    """Render selected values as removable rows, plus an add dropdown.
+
+    When get_groups/set_groups are supplied, any selected value that belongs
+    to a group (for example every database code a broad AI-suggested NAICS
+    prefix expanded to) is shown once as a single compact, removable group
+    instead of one row per value, with the individual values available in a
+    collapsed "View/edit included industries" expander. Values that are not
+    part of any group are shown exactly as before, so ordinary selections
+    are unaffected.
+    """
     if isinstance(options, dict):
         option_items = list(options.items())
     else:
@@ -92,6 +153,7 @@ def multi_choice_control(
         for option in options:
             option_items.append((str(option), option))
     selected_values = get_selected_values()
+    labels_by_value = {value: label for label, value in option_items}
 
     displayed_options = search_options if search_options is not None else options
 
@@ -112,9 +174,14 @@ def multi_choice_control(
         f"Choose {item_label} to add",
     )
 
+    active_groups = get_groups() if get_groups is not None else []
+    grouped_values = set()
+    for group in active_groups:
+        grouped_values.update(group["codes"])
+
     selected_items = []
     for option_label, option_value in option_items:
-        if option_value in selected_values:
+        if option_value in selected_values and option_value not in grouped_values:
             def remove_choice(_button_value, value=option_value):
                 current_values = get_selected_values()
                 updated_values = remove_value(current_values, value)
@@ -133,6 +200,99 @@ def multi_choice_control(
                     align="center",
                 )
             )
+
+    for group in active_groups:
+        group_codes = list(group["codes"])
+        group_name = group["name"]
+        group_range_text = group["range_text"]
+        group_label_text = group_display_label(group)
+
+        def remove_group(
+            _button_value,
+            codes=tuple(group_codes),
+            name=group_name,
+            range_text=group_range_text,
+        ):
+            current_values = get_selected_values()
+            updated_values = [
+                value for value in current_values if value not in codes
+            ]
+            set_selected_values(updated_values)
+            remaining_groups = [
+                existing_group
+                for existing_group in get_groups()
+                if not (
+                    existing_group["name"] == name
+                    and existing_group["range_text"] == range_text
+                )
+            ]
+            set_groups(remaining_groups)
+
+        detail_rows = []
+        for group_value in group_codes:
+            group_value_label = labels_by_value.get(
+                group_value, str(group_value)
+            )
+
+            def remove_group_member(
+                _button_value,
+                value=group_value,
+                name=group_name,
+                range_text=group_range_text,
+            ):
+                current_values = get_selected_values()
+                updated_values = remove_value(current_values, value)
+                set_selected_values(updated_values)
+                updated_groups = []
+                for existing_group in get_groups():
+                    if (
+                        existing_group["name"] == name
+                        and existing_group["range_text"] == range_text
+                    ):
+                        remaining_codes = remove_value(
+                            existing_group["codes"], value
+                        )
+                        if remaining_codes:
+                            updated_groups.append(
+                                {**existing_group, "codes": remaining_codes}
+                            )
+                    else:
+                        updated_groups.append(existing_group)
+                set_groups(updated_groups)
+
+            detail_rows.append(
+                mo.hstack(
+                    [
+                        mo.md(group_value_label),
+                        mo.ui.button(
+                            on_click=remove_group_member,
+                            label=f"Remove {group_value_label}",
+                        ),
+                    ],
+                    align="center",
+                )
+            )
+
+        selected_items.append(
+            mo.vstack(
+                [
+                    mo.hstack(
+                        [
+                            mo.md(f"**{group_label_text}**"),
+                            mo.ui.button(
+                                on_click=remove_group,
+                                label=f"Remove {group_label_text}",
+                            ),
+                        ],
+                        align="center",
+                    ),
+                    mo.accordion(
+                        {"View/edit included industries": mo.vstack(detail_rows)}
+                    ),
+                ],
+                gap=0.2,
+            )
+        )
 
     if not selected_items:
         selected_items.append(mo.md(f"No {selected_label.lower()} yet."))

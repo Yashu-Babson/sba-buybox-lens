@@ -314,7 +314,7 @@ class MarketOverviewTests(unittest.TestCase):
         self.assertIsNone(definitions["search_request"]())
 
         definitions["example_two_button"]._update(1)
-        self.assertIn("manufacturing business in California", definitions["ai_description"]())
+        self.assertIn("commercial bakery in California", definitions["ai_description"]())
         self.assertIsNone(definitions["ai_request_form"].value)
 
     def test_presentation_uses_discoverable_overview_and_three_search_steps(self):
