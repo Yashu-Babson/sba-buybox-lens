@@ -641,6 +641,52 @@ def describe_warnings(request: dict[str, Any]) -> list[str]:
     return warnings
 
 
+def _trend_extreme_note(
+    trend_rows: list[dict[str, Any]],
+    metric: str,
+    first_row: dict[str, Any],
+    last_row: dict[str, Any],
+) -> str:
+    """Describe a peak or trough that falls strictly between the first and
+    last year, so a rise-then-fall (or fall-then-rise) shape visible on the
+    trend chart is not silently dropped from the "went from X to Y" sentence,
+    which otherwise only ever describes the two endpoints.
+    """
+    middle_rows = trend_rows[1:-1]
+    middle_values = [row[metric] for row in middle_rows if row[metric] is not None]
+    if not middle_values:
+        return ""
+
+    endpoint_values = [
+        value for value in (first_row[metric], last_row[metric]) if value is not None
+    ]
+    if not endpoint_values:
+        return ""
+
+    note = ""
+    peak_row = max(middle_rows, key=lambda row: (row[metric] is not None, row[metric]))
+    if peak_row[metric] is not None and peak_row[metric] > max(endpoint_values):
+        note += (
+            f" It peaked at {_format_metric_value(metric, peak_row[metric])} "
+            f"in {peak_row['Year']}."
+        )
+
+    trough_row = min(
+        middle_rows,
+        key=lambda row: (row[metric] is None, row[metric] if row[metric] is not None else 0),
+    )
+    if (
+        trough_row[metric] is not None
+        and trough_row[metric] < min(endpoint_values)
+        and trough_row["Year"] != peak_row["Year"]
+    ):
+        note += (
+            f" It was lowest at {_format_metric_value(metric, trough_row[metric])} "
+            f"in {trough_row['Year']}."
+        )
+    return note
+
+
 def build_explanation(
     request: dict[str, Any],
     results: dict[str, Any],
@@ -673,8 +719,18 @@ def build_explanation(
             "state": "Borrower state",
         }[rank_by]
         top_rows = rankings.head(3).to_dicts()
+
+        def _leader_label(row):
+            # Two different NAICS codes can share the same industry name
+            # (e.g. a pre- and post-2022 NAICS reclassification). Naming the
+            # code too keeps this sentence's industry identities distinct
+            # and consistent with the table, which already shows the code.
+            if rank_by == "industry":
+                return f'{row[label_column]} ({row["NAICS code"]})'
+            return row[label_column]
+
         leaders = "; ".join(
-            f"{index + 1}. {row[label_column]} ({_format_metric_value(metric, row[metric])})"
+            f"{index + 1}. {_leader_label(row)} ({_format_metric_value(metric, row[metric])})"
             for index, row in enumerate(top_rows)
         )
         return f"Ranked by {metric.lower()}, the top results are: {leaders}."
@@ -703,11 +759,12 @@ def build_explanation(
             partial_note = (
                 " Years marked partial do not cover a full period in this dataset."
             )
+        extreme_note = _trend_extreme_note(trend_rows, metric, first_row, last_row)
         return (
             f"By {year_label.lower()}, {metric.lower()} went from "
             f"{_format_metric_value(metric, first_row[metric])} in {first_row['Year']} to "
             f"{_format_metric_value(metric, last_row[metric])} in {last_row['Year']}."
-            f"{partial_note}"
+            f"{extreme_note}{partial_note}"
         )
 
     return "No recorded loans matched this question."

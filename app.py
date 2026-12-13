@@ -3467,30 +3467,52 @@ def _(
             rankings = results["rankings"]
             if rankings.height == 0:
                 return None
+            rank_by = request["rank_by"]
             label_column = {
                 "lender": "Lender",
                 "industry": "Industry",
                 "state": "Borrower state",
-            }[request["rank_by"]]
+            }[rank_by]
             metric = request["ranking_metric"]
+            chart_data = rankings
+            chart_label_column = label_column
+            if rank_by == "industry":
+                # Two different NAICS codes can share the same displayed
+                # industry name (e.g. a pre- and post-2022 NAICS
+                # reclassification both named "Gasoline Stations with
+                # Convenience Stores"). Plotting by name alone lets
+                # Vega-Lite's default bar stacking silently sum their two
+                # bars into one, inflating and reordering that bar relative
+                # to the table and narrative, which both already key off the
+                # distinct NAICS code. Appending the code to the chart's
+                # category label keeps every industry's identity distinct.
+                chart_data = rankings.with_columns(
+                    (
+                        pl.col("Industry")
+                        + " ("
+                        + pl.col("NAICS code").cast(pl.String)
+                        + ")"
+                    ).alias("Industry label")
+                )
+                chart_label_column = "Industry label"
             axis = (
                 alt.Axis(format=",d", tickMinStep=1)
                 if metric == "Loan count"
                 else alt.Axis(format="$,.2s")
             )
             return (
-                alt.Chart(rankings)
+                alt.Chart(chart_data)
                 .mark_bar(color="#087e8b")
                 .encode(
                     x=alt.X(f"{metric}:Q", title=metric, axis=axis),
                     y=alt.Y(
-                        f"{label_column}:N",
+                        f"{chart_label_column}:N",
                         sort="-x",
                         title=None,
                         axis=alt.Axis(labelLimit=420),
                     ),
                     tooltip=[
-                        alt.Tooltip(f"{label_column}:N", title=label_column),
+                        alt.Tooltip(f"{chart_label_column}:N", title=label_column),
                         alt.Tooltip(f"{metric}:Q", title=metric, format=","),
                     ],
                 )

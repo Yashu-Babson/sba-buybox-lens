@@ -753,6 +753,29 @@ class BuildExplanationTests(unittest.TestCase):
         self.assertIn("2. Bank B (53)", text)
         self.assertIn("3. Bank C (32)", text)
 
+    def test_ranking_disambiguates_industries_sharing_a_display_name(self):
+        # Regression test: a pre- and post-2022 NAICS reclassification can
+        # leave two different NAICS codes with the identical industry name
+        # (e.g. "Gasoline Stations with Convenience Stores" for both 447110
+        # and 457110). The narrative must name each one's own code so two
+        # distinct rows are never shown as if they were the same industry.
+        import polars as pl
+
+        request = {"question_type": "ranking", "rank_by": "industry", "ranking_metric": "Total approved dollars"}
+        rankings = pl.DataFrame(
+            {
+                "NAICS code": [457110, 447110],
+                "Industry": [
+                    "Gasoline Stations with Convenience Stores",
+                    "Gasoline Stations with Convenience Stores",
+                ],
+                "Total approved dollars": [1_090_622_700, 600_623_800],
+            }
+        )
+        text = build_explanation(request, {"rankings": rankings}, {})
+        self.assertIn("1. Gasoline Stations with Convenience Stores (457110) (\\$1,090,622,700)", text)
+        self.assertIn("2. Gasoline Stations with Convenience Stores (447110) (\\$600,623,800)", text)
+
     def test_comparison_lists_each_industry(self):
         request = {"question_type": "comparison", "metric": "Loan count"}
         results = {
@@ -778,6 +801,45 @@ class BuildExplanationTests(unittest.TestCase):
         text = build_explanation(request, results, {})
         self.assertIn("went from 5 in 2023 to 20 in 2024", text)
         self.assertIn("Years marked partial", text)
+
+    def test_trend_names_a_mid_series_peak_hidden_by_first_and_last_years(self):
+        # Regression test for the reported chart/narrative mismatch: the
+        # chart plots every year, so a rise-then-fall shape (e.g. a 2025
+        # peak followed by a 2026 drop) is visible there, but the sentence
+        # used to describe only the first and last years, implying a simple,
+        # modest increase that did not match what the chart showed.
+        request = {"question_type": "trend", "metric": "Loan count", "year_type": "fiscal"}
+        results = {
+            "trend": [
+                {"Year": 2020, "Loan count": 319, "Partial period": False},
+                {"Year": 2021, "Loan count": 389, "Partial period": False},
+                {"Year": 2022, "Loan count": 296, "Partial period": False},
+                {"Year": 2023, "Loan count": 365, "Partial period": False},
+                {"Year": 2024, "Loan count": 472, "Partial period": False},
+                {"Year": 2025, "Loan count": 569, "Partial period": False},
+                {"Year": 2026, "Loan count": 409, "Partial period": False},
+            ]
+        }
+        text = build_explanation(request, results, {})
+        self.assertIn("went from 319 in 2020 to 409 in 2026", text)
+        self.assertIn("peaked at 569 in 2025", text)
+        self.assertIn("lowest at 296 in 2022", text)
+
+    def test_trend_omits_extreme_note_when_endpoints_already_are_the_extremes(self):
+        # A plain monotonic trend (endpoints are themselves the min and max)
+        # should not gain a redundant "peaked"/"lowest" sentence.
+        request = {"question_type": "trend", "metric": "Loan count", "year_type": "fiscal"}
+        results = {
+            "trend": [
+                {"Year": 2023, "Loan count": 10, "Partial period": False},
+                {"Year": 2024, "Loan count": 20, "Partial period": False},
+                {"Year": 2025, "Loan count": 30, "Partial period": False},
+            ]
+        }
+        text = build_explanation(request, results, {})
+        self.assertIn("went from 10 in 2023 to 30 in 2025", text)
+        self.assertNotIn("peaked", text)
+        self.assertNotIn("lowest", text)
 
     def test_activity_not_odds_note_is_a_stable_constant(self):
         self.assertIn("not approval odds", ACTIVITY_NOT_ODDS_NOTE)
