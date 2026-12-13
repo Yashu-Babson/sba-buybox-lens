@@ -1,7 +1,7 @@
 import marimo
 
 __generated_with = "0.25.1"
-app = marimo.App(width="full", html_head_file="head.html")
+app = marimo.App(width="full", html_head_file="head.html", app_title="SBA 7(a) Buybox Lens")
 
 
 @app.cell
