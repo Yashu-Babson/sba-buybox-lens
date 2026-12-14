@@ -24,74 +24,53 @@ How I will check it: I will check selected results against direct SQL queries, c
 
 How people will access it: A public marimo app deployed on Render, with setup instructions, data sources, limitations, and the live app link in the repository’s README.
 
-## How to use it
+## 2. How to use it
 
-1. Open this folder in a terminal.
-2. `uv sync`
-3. `uv run python db/download_data.py` to download the SBA source files into `db/data/` (not committed).
-4. `uv run python db/build.py` to build `db/database.duckdb` from those files (not committed).
-5. `uv run marimo run app.py` to run the app, or `uv run marimo edit app.py` to edit it.
+**Live product:** https://sba-buybox-lens.onrender.com — this is for a searcher drafting an SBA buy-box (like Diego, an active searcher), to see how recorded SBA 7(a) lending differs across the industries, states, and loan sizes they're considering. The free Render instance can spin down after 15 minutes without traffic, so the first open after inactivity can take under a minute to load.
 
-The app opens with **01 · Market overview** before **02 · Explore your financing landscape**. By default the overview uses every available approval date, industry, borrower state, and loan amount. Empty industry or state selections mean all values. Use **Market overview filters** and click **Update overview** to apply filters; these controls affect Part 1 only. Current results remain in place while you edit. **Reset filters** restores the national defaults. The selected minimum and maximum amounts are entered in thousands of dollars. Switch among Industries, States, Loan sizes, and Lenders; rankings default to the top 10 and detailed tables are expandable. After a successful industry or state selection, the selector's search text clears while selected items remain.
+**Walkthrough video:** TODO — add the link here when you submit it.
 
-The overview shows loan count, total approved dollars, median approved loan amount, and distinct lender count; industry, state, and lender rankings; and loan-size bands with non-overlapping boundaries. Each ranking can be sorted by loan count or total approved dollars and limited to the top 10 or top 20. State rankings intentionally compare all borrower states, ignoring the selected borrower-state filter while retaining the selected industries, dates, and loan range.
-
-The source snapshot is dated 2026-09-30. Loan and dollar totals include every recorded status: `P I F` (paid in full), `CANCLD` (cancelled), `CHGOFF` (charged off), `COMMIT` (committed/undisbursed), and `EXEMPT` (outcome not yet public). These figures describe recorded lending activity, not approval odds, lender preference, or industry attractiveness. State totals also reflect market size. A lender is counted by the exact source `BankName` value; distinct names for the same institution are counted separately.
-
-To search, either describe a business and click **Suggest search filters**, or skip AI and select industries, borrower states, and loan amounts in the shared editor. Industry selectors match official industry names, NAICS codes, and the searchable `HVAC` alias for NAICS 238220; selections retain the official industry and code. Dropdown searches are local and do not call AI. The editor works before any AI request. While OpenRouter responds, a loading message is shown; when suggestions arrive, they replace the draft values in that same editor. The compact **Original AI suggestion** summary shows the model’s proposal separately; changing the shared editor changes the draft, not that original summary. Review or edit the shared values, then use the single **Search with these filters** button. Suggested amounts remain in dollars internally and are converted to thousands of dollars for the amount inputs. A proposal is tied to the description used to generate it; editing that description marks the proposal as belonging to the previous description. Results continue to show the last submitted filters until another search runs; draft edits do not silently rerun the search. Example buttons only fill the description and do not call the AI, and each is worded so a single, specific database industry resolves from it.
-
-When a description names a broad sector rather than one specific industry (for example "manufacturing"), the AI suggestion is matched against every industry in the database whose NAICS code falls in that sector, not left empty and not silently narrowed to "all industries." The editor, the applied search filters, and the lender profile all then show one compact label such as "Manufacturing (NAICS 31–33) — 389 included industries" instead of listing every matched industry name; the full set of matched codes is still used in the search, and a collapsed "View/edit included industries" (or "View included industries") expander lists them individually. Removing the compact group removes only its codes and leaves any other, independently selected industries in place.
-
-After searching, use **Explore a lender** below the segment’s lender ranking to select any lender with matching loans, not just a lender in the top 10. Names are exact source `BankName` values, so similarly named lenders remain separate. The profile uses the submitted search filters even while you edit a new draft, and a new search clears the prior lender selection. Its share is the lender’s matching-loan count divided by every matching loan in the submitted segment, including loans without a recorded lender name. The profile includes loan count, total and median approved dollars, industry and borrower-state breakdowns, the shared loan-size bands, and recorded status counts. Small samples are flagged, missing borrower states and statuses are identified, and the figures describe activity rather than approval odds or lender preference.
-
-## Deploy on Render
-
-This repository includes a Render Blueprint in `render.yaml`. To create the public app:
-
-1. Push the project to the `main` branch on GitHub.
-2. In Render, choose **New → Blueprint**, connect `Yashu-Babson/sba-buybox-lens`, and follow the prompts to apply `render.yaml`.
-3. When prompted, enter `OPENROUTER_API_KEY` privately in Render. If it is not prompted during setup, open the service's **Environment** page and add the key there. Never put the real key in `render.yaml`, GitHub, or this README.
-4. Choose the free web service and let the first deployment finish. Render's build command uses `uv sync --locked` to install exactly the dependencies in `uv.lock`, downloads the SBA CSV and data dictionary, then builds `db/database.duckdb` before starting the app.
-5. Open the public `onrender.com` URL shown on the service page.
-
-The start command binds marimo to `0.0.0.0` and Render's `PORT`. The health check uses marimo's `/health` endpoint. The app limits DuckDB to 256 MB and one thread, leaving memory for Python and the web server on Render's 512 MB free instance; search results remain aggregated in SQL rather than loading the full loans table into the page.
-
-Render's free service can spin down after 15 minutes without traffic, so the first request after inactivity may take a while. Free services have an ephemeral filesystem and no persistent disks. The source files and DuckDB database are excluded from Git and recreated by the build command for each deployment; they are not a persistent user-uploaded database.
-
-This setup follows the [Render Blueprint specification](https://render.com/docs/blueprint-spec), [Render Python version guidance](https://render.com/docs/python-version), [Render uv guidance](https://render.com/docs/uv-version), [Render free service limits](https://render.com/docs/free#free-web-services), and [marimo deployment guidance](https://docs.marimo.io/guides/deploying/).
-
-## OpenRouter setup
-
-The AI filter suggestions use the `deepseek/deepseek-v4.1-flash-1017` model through OpenRouter. To use them locally, copy `.env.example` to a new `.env` file in the repository root and replace the placeholder with your key:
+If the live link is down, run it locally:
 
 ```text
-OPENROUTER_API_KEY=your_real_key_here
+uv sync
+uv run python db/download_data.py
+uv run python db/build.py
+uv run marimo run app.py
 ```
 
-Enter the real key only in `.env`, which Git ignores; do not put it in `.env.example` or commit it. The app loads `.env` automatically. On Render, add `OPENROUTER_API_KEY` under the service's environment settings instead of uploading a `.env` file. Manual filters still work if the key is missing or OpenRouter is unavailable.
+Full setup, data sources, and deployment steps are in [docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md).
 
-An upper-bound phrase such as “no higher than $1M” is treated as an inclusive maximum; when no lower bound is stated, the editor uses the dataset-supported minimum. One live OpenRouter check on 2026-12-12 verified the landscaping-in-Massachusetts, up-to-$1-million case; broader live testing remains pending. Automated request tests use mocked responses.
+## 3. The person who tried it
 
-## Compare industries
+TODO for Yashu: have someone (for example Diego, the searcher described in the plan above) try the app before you record your walkthrough video, then record here who they are, what they did with it, and what they asked. No tester feedback is documented yet, so none is claimed here.
 
-The comparison starts with no industries selected. **Try a comparison: local service businesses** fills the shortlist with three example industries (Plumbing, Heating, and Air-Conditioning Contractors; Landscaping Services; Residential Remodelers) without submitting; click **Compare industries** to run it. Search one selector by industry description, NAICS code, or the `HVAC` alias for NAICS 238220 and add a shortlist of two to five industries. Each option in that selector shows a live preview matching-loan count, computed with one grouped query under the current draft borrower-state and loan-amount filters; it updates as you change those filters, is clearly labeled "(preview)", and never changes already-submitted results. The selected list shows the official industry and code with an individual **Remove** control for every item; removing an industry makes it available to add again. Duplicate selections are prevented. Choose shared borrower states (or leave the list empty for all states), enter minimum and maximum approved-loan amounts in thousands of dollars (for example, `2000` means `$2,000,000`), then click **Compare industries**. Draft edits do not replace submitted results until you compare again.
+## 4. How I know these numbers are right
 
-The comparison table shows each selected industry's name and NAICS code, matching loan count, total approved dollars, median approved loan, distinct lender count, and leading lender by loan count. Leading-lender ties are resolved by alphabetical `BankName`. A horizontal chart can compare loan count, total approved dollars, or median loan size. Every selected industry stays visible when there are no matches; those rows explicitly show "0 matching loans" with unavailable (not zero) dollar, median, and lender values. Industries with fewer than 10 matching loans carry a "Small sample (fewer than 10 loans)" note. Expand an industry's loan-status breakdown for its recorded status counts. When selected borrower states leave at least one industry with zero matches, a **Use all states** button clears only the comparison's state filter and asks you to click **Compare industries** again; it never reruns the comparison automatically.
+TODO for Yashu: no Python-versus-SQL recomputation has been run and recorded yet. A simple check you could do: pick one number Part 1 shows for the default, unfiltered Market overview (for example the total loan count or total approved dollars card), then in a small Python script load `db/database.duckdb` read-only with `duckdb`, pull the `loans` table into a polars DataFrame (`.pl()`), and recompute that same number — either with a plain `for` loop that counts rows or sums `GrossApproval`, or with a polars aggregation like `df.height` or `df["GrossApproval"].sum()`. Compare your Python result to the number the app's SQL query shows and record both numbers here, plus the exact loop or polars code you used. Do not mark this done until you've actually run it.
 
-All recorded statuses are included in the comparison metrics, including cancelled, charged-off, committed, exempt, and paid-in-full loans. Status details also include missing statuses when present. These figures describe lending activity, not approval odds. The lookup join is checked per industry; the before-join and after-join row counts must match or the app reports an error.
+## 5. Your SQL join and your AI step
 
-## Ask about the data
+**The SQL join:** [`market_overview.py`](market_overview.py#L101-L149), function `fetch_industry_rankings`. It joins the `loans` table to the `industries` lookup table with `LEFT JOIN industries USING (NaicsCode)` so every loan picks up its industry's name, and it separately counts rows before and after that join (`before_join` / `after_join`) so a join that silently duplicated or dropped loans would be caught, not displayed as if it were correct.
 
-**03 · Ask about the data**, below the industry comparison, lets you ask a plain-language question about recorded SBA 7(a) lending activity by industry, location, lender, loan size, or year. It defaults to the full dataset; **Use my submitted search** appears only once you have submitted a search in Part 2, and every answer states which scope it used. This section is independent of the other sections' controls and does not read their draft (unsubmitted) filters.
+> TODO for Yashu: explain in your own words, for your video, what this join does and why you check the before/after row counts.
 
-Click **Try a question** for four ready-made examples, or type your own, then click **Ask**. Examples only fill the question box; they do not submit it. A short loading message appears while the question is answered. You can ask a follow-up such as "What about California?" and the app reuses the prior question's industries, states, and loan range for anything the follow-up does not restate. **Clear conversation** erases the visible history and that follow-up context together.
+**The AI step:** [`ai_filters.py`](ai_filters.py#L318), function `suggest_filters`. It sends the person's one-sentence business description to the configured OpenRouter model and asks it to return proposed NAICS codes, a state, and a loan-amount range as JSON; every proposed value is then checked against the database (valid NAICS codes, a real state abbreviation, a sane amount range) before the app ever uses it, so nothing the AI invents reaches a query unvalidated.
 
-Answering reuses the same OpenRouter model and key as the filter suggestions. The AI only proposes a structured interpretation (question type, industries, states, loan-amount range, metric, year type); it never writes SQL and never supplies a final number. Every proposed value is checked against the database, exactly as with search-filter suggestions, before one of four predefined, parameterized queries runs: a summary, a lender/industry/state ranking, a two-to-five industry comparison, or an approval-year trend. All numbers shown come only from that query's results. The app reuses the same industry aliases, broad-sector resolution, state validation, and one-sided loan-range handling as the rest of the app, so a broad sector (for example "manufacturing") still resolves to its full matching code set and is shown compactly, never as hundreds of industry names. Ambiguous questions (an unclear industry, metric, or follow-up reference) receive a clarification question instead of a guess; questions outside this database's scope (for example eligibility or approval odds) are marked unsupported with a short reason.
+> TODO for Yashu: explain in your own words, for your video, what this step does and why the validation step matters.
 
-Each answered turn shows a concise answer, a chart when useful, a collapsed supporting table, the applied filters (broad sectors shown as one compact group with a collapsed "View included industries" list), the data snapshot date, whether years are calendar or federal fiscal, a note on any partial year at the edge of the dataset, and the same activity-not-odds disclaimer used elsewhere in the app. Conversation history is kept on an error so you do not lose earlier answers; technical error detail stays in a collapsed expander. This section currently supports specific six-digit industries and broad sectors, not free-form chat about anything else; that broader chat feature is tracked separately and has not been started.
+## 6. The verification question
 
-## Data sources
+> DRAFT — rewrite this in your own words before you submit.
 
-- SBA 7(a) FOIA data, FY2020-Present: https://data.sba.gov/sites/default/files/uploaded_resources/FOIA_7a_FY2020_Present_asof_260930.csv (dataset page: https://data.sba.gov/dataset/7a-504-foia). Downloaded 2026-12-11. The file's own `AsOfDate` column shows the snapshot was recorded 2026-09-30.
-- SBA 7(a)/504 FOIA data dictionary: https://data.sba.gov/sites/default/files/uploaded_resources/7a_504_foia_data_dictionary.xlsx. Downloaded 2026-12-11.
-- Both files are fetched by `db/download_data.py` (`uv run python db/download_data.py`) into `db/data/`, which is not committed because the raw CSV is too large for the repo.
+One piece of AI output I did not accept as-is: when I asked for a broad industry like "manufacturing," the model sometimes returned a NAICS sector prefix (for example `"31"`, or later a range like `"31-33"`) instead of one specific 6-digit code. The first version of my validator only recognized exact 6-digit codes, so it treated that prefix as "not found" and silently fell back to searching *every* industry — not what the search was supposed to do. I knew this was wrong because the applied filters shown to the user said "all industries" even though a specific sector was named. I changed the validator to recognize a NAICS sector prefix (and later, a hyphenated sector range) and expand it to every matching industry code in the database, and to show that as one compact group label (for example "Manufacturing (NAICS 31–33) — 389 included industries") instead of silently widening to "all industries." I verified the fix by checking that every code the group expanded to actually falls under that sector in the `industries` table, and that removing the group only removes its own codes and leaves other selections in place.
+
+Commit: [`e431b38` — fix: resolve broad manufacturing NAICS filters with compact group display](https://github.com/Yashu-Babson/sba-buybox-lens/commit/e431b38b114df301018360bdb8e6923e60fa24cc)
+
+## 7. Going further
+
+**03 · Ask about the data**, below the industry comparison, lets a person ask a plain-language question about recorded SBA 7(a) lending activity — by industry, location, lender, loan size, or year — and get back a database-computed answer: a short explanation, a chart when useful, a collapsed supporting table, and the filters that were actually applied. The AI only proposes a structured interpretation (which predefined query to run, and with which industries, states, amounts, metric, or year type); it never writes SQL and never supplies a final number, and every proposed value is validated the same way the search filters are. It supports simple follow-up questions (for example "What about California?"), asks for clarification instead of guessing when a question is ambiguous, and marks questions outside the database's scope (like loan eligibility) as unsupported. This goes beyond the original plan's search-and-compare workflow by letting someone ask an open-ended question without first building a filter, while still keeping every number grounded in a real, parameterized database query. See [docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md#ask-about-the-data) for the full behavior.
+
+## Full project guide
+
+For complete section-by-section behavior, setup instructions, data sources, deployment on Render, OpenRouter configuration, and known limitations, see **[docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md)**.
