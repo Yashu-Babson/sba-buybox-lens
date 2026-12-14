@@ -37,7 +37,7 @@ How people will access it: A public marimo app deployed on Render, with setup in
 
 Open the live app above. The free Render instance can spin down after 15 minutes without traffic, so the first open after inactivity can take under a minute to load.
 
-**Walkthrough video:** TODO — add the link here when you submit it.
+**Walkthrough video:** TODO.
 
 If the live link is down, run it locally:
 
@@ -52,7 +52,7 @@ Full setup, data sources, and deployment steps are in [docs/PROJECT_GUIDE.md](do
 
 ## 3. The person who tried it
 
-TODO for Yashu: have someone (for example Diego, the searcher described in the plan) try the app before your walkthrough video, then record here who they are, what they did, and what they asked. No tester feedback is documented yet.
+TODO for Yashu: have Diego (the searcher described in the plan) try the app before walkthrough video, then record here who they are, what they did, and what they asked. No tester feedback is documented yet.
 
 ## 4. How I know these numbers are right
 
@@ -62,19 +62,21 @@ TODO for Yashu: no Python-versus-SQL recomputation has been run yet. A simple ch
 
 **The SQL join:** [`market_overview.py`](market_overview.py#L101-L149), `fetch_industry_rankings`. Joins `loans` to the `industries` lookup with `LEFT JOIN industries USING (NaicsCode)`, and separately counts rows before and after the join so a duplicated or dropped loan would be caught, not shown as correct.
 
-> TODO for Yashu: explain in your own words, for your video, what this join does and why you check the before/after row counts.
+My loan data contains NAICS industry codes. I join it to an industry lookup table so users can see industry names instead of just codes. I use a LEFT JOIN to keep loan records even when a matching description is missing. I compare the number of rows before and after the join because adding descriptions should not change how many loans are counted.
 
 **The AI step:** [`ai_filters.py`](ai_filters.py#L318), `suggest_filters`. Sends the business description to the configured OpenRouter model, which proposes NAICS codes, a state, and a loan-amount range as JSON; every proposed value is validated against the database before use.
 
-> TODO for Yashu: explain in your own words, for your video, what this step does and why the validation matters.
+The AI helps users describe a business without knowing its NAICS code. It turns their description into suggested industry codes, a state, and a loan amount range. The app checks those suggestions before using them, and the user can review and edit them. This matters because an incorrect industry code could produce results for the wrong business.
 
 ## 6. The verification question
 
-> DRAFT — rewrite this in your own words before you submit.
-
-One AI output I did not accept as-is: for a broad industry like "manufacturing," the model sometimes returned a NAICS sector prefix (e.g. `"31"`, later a range like `"31-33"`) instead of a 6-digit code. My validator only recognized exact codes, so it treated the prefix as "not found" and silently fell back to searching every industry — shown as "all industries" even though a specific sector was named, which is how I caught it. I changed the validator to expand a recognized prefix or range to every matching database code and show it as one compact group (e.g. "Manufacturing (NAICS 31–33) — 389 included industries") instead of silently widening to "all industries." I verified it by checking every expanded code actually falls under that sector, and that removing the group only removes its own codes.
+When I tested a manufacturing search, I noticed that the app showed “all industries,” although I had requested a specific sector. I did not accept that result. The investigation showed that the AI could return a broad manufacturing code, while the app expected an exact six-digit industry code. I asked the coding agent to fix this so a broad manufacturing selection would include the matching industries instead of falling back to all industries. After the fix, I checked that the app displayed manufacturing as a group with 389 included industries.
 
 Commit: [`e431b38` — fix: resolve broad manufacturing NAICS filters with compact group display](https://github.com/Yashu-Babson/sba-buybox-lens/commit/e431b38b114df301018360bdb8e6923e60fa24cc)
+
+While testing “What about California?” after the nationwide industry ranking, I noticed that the written answer ranked restaurants first, but the chart showed gas stations first. I asked the coding agent to investigate instead of accepting its earlier verification. It found that two different NAICS codes shared the same gas-station description, causing their values to stack into one bar. I asked it to keep each industry code separate and include the codes in the labels. After the fix, I compared the chart with the supporting table: restaurants were approximately $1.431 billion, hotels $1.341 billion, and gas stations under code 457110 $1.091 billion. The chart and written answer then agreed.
+
+commit: [[`a1d1f81` — fix: keep industry ranking charts consistent with answers.](https://github.com/Yashu-Babson/sba-buybox-lens/commit/a1d1f8179a11934c265c08722cb958e74089db47)
 
 ## 7. Going further
 
