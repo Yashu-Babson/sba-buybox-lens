@@ -1,7 +1,7 @@
 [project]
-name = "project"
+name = "sba-buybox-lens"
 version = "0.1.0"
-description = "Add your description here"
+description = "Explore recorded SBA 7(a) lending activity by industry, state, lender, and loan size."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
 dependencies = [
