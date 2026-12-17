@@ -58,7 +58,7 @@ A searcher outside this course tried the live app to explore SBA lending for man
 - **Financing search:** He described a clean-tech or distribution manufacturing business seeking $200,000–$4 million. The AI suggested Manufacturing and Wholesale Trade. He understood why the results were broad, but wanted more guidance. In the Eastern Bank profile, he wanted plain-English explanations beside the loan-status breakdown.
 - **Ask about the data:** He asked which lenders made the most manufacturing loans in Massachusetts, then asked about the top three lenders’ preferences and requirements. The app answered the ranking question and explained that the dataset does not contain lenders’ underwriting preferences or requirements.
 
-After the test, I updated the Market Overview to explain that the app uses a fixed SBA data snapshot and excludes approvals after September 30, 2026.
+After user testing, I added a “What it means” column next to the loan counts so readers can understand each status as they scan the table.
 
 ## 4. How I know these numbers are right
 

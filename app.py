@@ -2256,6 +2256,14 @@ def _(
                 {
                     "Recorded status": f"{_status_label} ({_display_code})",
                     "Loan count": _row["Loan count"],
+                    "What it means": {
+                        "PIF": "The loan was repaid in full.",
+                        "COMMIT": "The loan approved but not yet paid out.",
+                        "CANCLD": "The loan was cancelled.",
+                        "CHGOFF": "An unpaid balance was written off.",
+                        "EXEMPT": "The loan outcome is not publicly disclosed.",
+                        "NULL": "No status was recorded.",
+                    }.get(_display_code.replace(" ", ""), "No explanation available for this code."),
                 }
             )
         lender_profile_items.extend(
@@ -2266,9 +2274,9 @@ def _(
                             pl.DataFrame(_status_labels),
                             selection=None,
                             show_download=False,
-                            show_column_summaries=True,
+                            show_column_summaries=False,
                             format_mapping={"Loan count": "{:,}".format},
-                        )
+                        ),
                     }
                 ),
                 mo.callout(
