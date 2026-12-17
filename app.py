@@ -531,7 +531,7 @@ def _(
         approved loan amounts ${applied_overview_filters["minimum"]:,.0f}
         to ${applied_overview_filters["maximum"]:,.0f}.
 
-        **Data snapshot:** {DATA_SNAPSHOT_DATE:%Y-%m-%d}.
+        **Data snapshot:** {DATA_SNAPSHOT_DATE:%Y-%m-%d}. This app uses a fixed SBA data snapshot, so approvals after this date are not included.
         """
     )
     if overview_update_error() is not None:
