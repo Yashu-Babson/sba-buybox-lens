@@ -927,6 +927,7 @@ def _(
 def _(mo, section_heading):
     mo.vstack(
         [
+            mo.Html('<div aria-hidden="true" style="height: 1.5rem"></div>'),
             section_heading(
                 "02 · Explore your financing landscape.",
                 "Describe a business you’re considering—or choose your own filters—to discover recorded lending activity in that segment.",
@@ -3002,11 +3003,17 @@ def _(
 
 
 @app.cell
-def _(section_heading):
-    section_heading(
-        "03 · Ask about the data",
-        "Ask about recorded SBA lending activity by industry, location, lender, loan size, or year.",
-        divider=True,
+def _(mo, section_heading):
+    mo.vstack(
+        [
+            mo.Html('<div aria-hidden="true" style="height: 1.5rem"></div>'),
+            section_heading(
+                "03 · Ask about the data",
+                "Ask about recorded SBA lending activity by industry, location, lender, loan size, or year.",
+                divider=True,
+            ),
+        ],
+        gap=0.35,
     )
     return
 
