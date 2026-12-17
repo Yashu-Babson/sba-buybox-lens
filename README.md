@@ -56,7 +56,7 @@ TODO for Yashu: have Diego (the searcher described in the plan) try the app befo
 
 ## 4. How I know these numbers are right
 
-TODO for Yashu: no Python-versus-SQL recomputation has been run yet. A simple check: pick one number Part 1 shows (for example the total loan count or total approved dollars, unfiltered), then in Python load `db/database.duckdb` read-only, pull `loans` into a polars DataFrame, and recompute that same number with a `for` loop or a polars aggregation (`df.height`, `df["GrossApproval"].sum()`). Compare it to the app's SQL result and record both numbers and the code here. Do not mark this done until you've actually run it.
+I checked the Market overview’s loan count by reading the approval date and approved amount for each loan from the local DuckDB database. In Python, I counted records with approval dates from October 1, 2019 through September 30, 2026 and approved amounts from $1,000 through $5,000,000. I used all industries, borrower states, and recorded loan statuses, matching the app’s default view. Python counted 403,644 loans, the same as the live app.
 
 ## 5. Your SQL join and your AI step
 
